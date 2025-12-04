@@ -1,0 +1,396 @@
+"""Minimal PySide6 GUI for FoamCutter."""
+import sys
+from pathlib import Path
+from PySide6 import QtWidgets, QtCore
+from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
+                               QHBoxLayout, QPushButton, QLabel, QLineEdit, QTextEdit, QFileDialog)
+import matplotlib.pyplot as plt
+from mpl_toolkits.mplot3d import Axes3D
+import numpy as np
+from . import gcodegen
+
+
+class MainWindow(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("FoamCutter")
+        self.resize(800, 600)
+        central = QWidget()
+        self.setCentralWidget(central)
+        v = QVBoxLayout(central)
+
+        # Airfoil type selection
+        airfoil_layout = QHBoxLayout()
+        airfoil_layout.addWidget(QLabel("Airfoil Type:"))
+        from PySide6.QtWidgets import QComboBox
+        self.airfoil_type = QComboBox()
+        self.airfoil_type.addItems(["Clark-Y (default)", "NACA", "File-based"])
+        self.airfoil_type.currentTextChanged.connect(self.on_airfoil_type_changed)
+        airfoil_layout.addWidget(self.airfoil_type)
+        airfoil_layout.addStretch()
+        v.addLayout(airfoil_layout)
+
+        # Dynamic airfoil parameters
+        self.airfoil_params_widget = QWidget()
+        self.airfoil_params_layout = QHBoxLayout(self.airfoil_params_widget)
+        v.addWidget(self.airfoil_params_widget)
+
+        # Common parameters
+        param_layout = QHBoxLayout()
+        param_layout.addWidget(QLabel("Feedrate:"))
+        self.feed_input = QLineEdit("800")
+        param_layout.addWidget(self.feed_input)
+        param_layout.addWidget(QLabel("Cut depth:"))
+        self.depth_input = QLineEdit("5")
+        param_layout.addWidget(self.depth_input)
+        param_layout.addWidget(QLabel("Clearance:"))
+        self.clear_input = QLineEdit("5")
+        param_layout.addWidget(self.clear_input)
+        param_layout.addWidget(QLabel("Root Chord:"))
+        self.root_w_input = QLineEdit("200")
+        param_layout.addWidget(self.root_w_input)
+        param_layout.addWidget(QLabel("Root Thickness:"))
+        self.root_h_input = QLineEdit("20")
+        param_layout.addWidget(self.root_h_input)
+        param_layout.addWidget(QLabel("Tip Chord:"))
+        self.tip_w_input = QLineEdit("150")
+        param_layout.addWidget(self.tip_w_input)
+        param_layout.addWidget(QLabel("Tip Thickness:"))
+        self.tip_h_input = QLineEdit("15")
+        param_layout.addWidget(self.tip_h_input)
+        param_layout.addWidget(QLabel("Length:"))
+        self.length_input = QLineEdit("100")
+        param_layout.addWidget(self.length_input)
+        param_layout.addWidget(QLabel("Wire Length:"))
+        self.wire_l_input = QLineEdit("15")
+        param_layout.addWidget(self.wire_l_input)
+        param_layout.addWidget(QLabel("Num Points:"))
+        self.num_points_input = QLineEdit("100")
+        param_layout.addWidget(self.num_points_input)
+        v.addLayout(param_layout)
+
+        # shape controls
+        shape_layout = QHBoxLayout()
+        btn_airfoil = QPushButton("Airfoil")
+        btn_airfoil.clicked.connect(self.on_airfoil)
+        shape_layout.addWidget(btn_airfoil)
+        btn_select_dat = QPushButton("Select Airfoil .dat")
+        btn_select_dat.clicked.connect(self.on_select_dat)
+        shape_layout.addWidget(btn_select_dat)
+        btn_visualize = QPushButton("Visualize")
+        btn_visualize.clicked.connect(self.on_visualize)
+        shape_layout.addWidget(btn_visualize)
+        btn_visualize_gcode = QPushButton("Visualize G-code")
+        btn_visualize_gcode.clicked.connect(self.on_visualize_gcode)
+        shape_layout.addWidget(btn_visualize_gcode)
+        btn_save = QPushButton("Save G-code")
+        btn_save.clicked.connect(self.on_save)
+        shape_layout.addWidget(btn_save)
+        v.addLayout(shape_layout)
+
+        # NACA and file inputs (initially hidden)
+        self.naca_input = QLineEdit("2412")
+        self.file_input = QLineEdit("")
+        self.selected_dat = None
+
+        # selected dat file
+        self.dat_label = QLabel("Using Clark-Y (default)")
+        v.addWidget(self.dat_label)
+
+        self.on_airfoil_type_changed("Clark-Y (default)")
+
+        # calculations view
+        self.calc_view = QLabel()
+        v.addWidget(self.calc_view)
+
+        # gcode view
+        self.gcode_view = QTextEdit()
+        v.addWidget(self.gcode_view)
+
+    def on_airfoil_type_changed(self, text):
+        # Clear existing widgets
+        while self.airfoil_params_layout.count():
+            child = self.airfoil_params_layout.takeAt(0)
+            if child.widget():
+                child.widget().deleteLater()
+        
+        if text == "Clark-Y (default)":
+            self.dat_label.setText("Using Clark-Y (default)")
+            self.selected_dat = None
+            self.naca_input.setParent(None)
+            self.file_input.setParent(None)
+        elif text == "NACA":
+            self.dat_label.setText("")
+            self.naca_label = QLabel("NACA Code:")
+            self.airfoil_params_layout.addWidget(self.naca_label)
+            self.airfoil_params_layout.addWidget(self.naca_input)
+            self.naca_input.setParent(self.airfoil_params_widget)
+            self.file_input.setParent(None)
+            self.selected_dat = None
+        elif text == "File-based":
+            self.dat_label.setText("")
+            self.file_label = QLabel("File Path:")
+            self.airfoil_params_layout.addWidget(self.file_label)
+            self.airfoil_params_layout.addWidget(self.file_input)
+            self.file_input.setParent(self.airfoil_params_widget)
+            self.naca_input.setParent(None)
+            self.selected_dat = None
+
+    def _params(self):
+        try:
+            feed = float(self.feed_input.text())
+        except Exception:
+            feed = 800.0
+        try:
+            depth = float(self.depth_input.text())
+        except Exception:
+            depth = 5.0
+        try:
+            clearance = float(self.clear_input.text())
+        except Exception:
+            clearance = 5.0
+        try:
+            root_w = float(self.root_w_input.text())
+        except Exception:
+            root_w = 200.0
+        try:
+            root_h = float(self.root_h_input.text())
+        except Exception:
+            root_h = 20.0
+        try:
+            tip_w = float(self.tip_w_input.text())
+        except Exception:
+            tip_w = 150.0
+        try:
+            tip_h = float(self.tip_h_input.text())
+        except Exception:
+            tip_h = 15.0
+        try:
+            length = float(self.length_input.text())
+        except Exception:
+            length = 100.0
+        try:
+            wire_l = float(self.wire_l_input.text())
+        except Exception:
+            wire_l = 15.0
+        try:
+            num_points = int(self.num_points_input.text())
+        except Exception:
+            num_points = 100
+        return feed, depth, clearance, root_w, root_h, tip_w, tip_h, length, wire_l, num_points
+
+    def on_select_dat(self):
+        p, _ = QFileDialog.getOpenFileName(self, "Select Airfoil .dat File", str(Path.cwd()), "DAT files (*.dat);;All files (*)")
+        if p:
+            self.selected_dat = p
+            self.file_input.setText(p)
+            self.dat_label.setText(f"Using: {Path(p).name}")
+
+    def on_airfoil(self):
+        feed, depth, clear, root_chord, root_thickness, tip_chord, tip_thickness, length, wire_l, num_points = self._params()
+        # Clear previous G-code
+        self.gcode_view.clear()
+        
+        airfoil_type = self.airfoil_type.currentText()
+        naca_code = None
+        dat_path = None
+        
+        if airfoil_type == "NACA":
+            naca_code = self.naca_input.text().strip()
+        elif airfoil_type == "File-based":
+            dat_path = self.file_input.text().strip() or self.selected_dat
+        
+        # Generate G-code for tapered airfoil wing
+        g = gcodegen.tapered_airfoil(root_chord, root_thickness, tip_chord, tip_thickness, length,
+                                   feedrate=feed, cut_depth=depth, clearance=clear, wire_length=wire_l,
+                                   dat_path=dat_path, naca_code=naca_code, num_points=num_points)
+        self.gcode_view.setPlainText(g)
+        # display calculations
+        calc_text = f"Root Chord: {root_chord}, Thickness: {root_thickness}\n" \
+                    f"Tip Chord: {tip_chord}, Thickness: {tip_thickness}\n" \
+                    f"Span: {length}, Wire Length: {wire_l}\n" \
+                    f"Airfoil: {airfoil_type}, Points: {num_points}"
+        self.calc_view.setText(calc_text)
+
+    def _generate_tapered_rect(self, feed, depth, clear, root_w, root_h, tip_w, tip_h, length, wire_l):
+        """Generate G-code for a tapered rectangle (wing-like shape)."""
+        # Calculate extra sizes for wire compensation
+        extra_root_w = max(0, (root_w - wire_l) / 2)
+        extra_root_h = max(0, (root_h - wire_l) / 2)
+        extra_tip_w = max(0, (tip_w - wire_l) / 2)
+        extra_tip_h = max(0, (tip_h - wire_l) / 2)
+
+        # Actual dimensions
+        actual_root_w = root_w + 2 * extra_root_w
+        actual_root_h = root_h + 2 * extra_root_h
+        actual_tip_w = tip_w + 2 * extra_tip_w
+        actual_tip_h = tip_h + 2 * extra_tip_h
+
+        # Generate points for the tapered shape (wing outline)
+        points = []
+        y_root = -length / 2
+        y_tip = length / 2
+
+        # Start at root top-left, go to tip top-left
+        points.append((-actual_root_w / 2, y_root + actual_root_h / 2))
+        points.append((-actual_tip_w / 2, y_tip + actual_tip_h / 2))
+
+        # Tip top-right
+        points.append((actual_tip_w / 2, y_tip + actual_tip_h / 2))
+
+        # Tip bottom-right
+        points.append((actual_tip_w / 2, y_tip - actual_tip_h / 2))
+
+        # Tip bottom-left
+        points.append((-actual_tip_w / 2, y_tip - actual_tip_h / 2))
+
+        # Back to root bottom-left
+        points.append((-actual_root_w / 2, y_root - actual_root_h / 2))
+
+        # Root bottom-right
+        points.append((actual_root_w / 2, y_root - actual_root_h / 2))
+
+        # Root top-right
+        points.append((actual_root_w / 2, y_root + actual_root_h / 2))
+
+        # Close
+        points.append((-actual_root_w / 2, y_root + actual_root_h / 2))
+
+        return gcodegen.polyline(points, feedrate=feed, cut_depth=depth, clearance=clear, closed=True)
+
+
+    def on_save(self):
+        text = self.gcode_view.toPlainText()
+        if not text:
+            return
+        p, _ = QFileDialog.getSaveFileName(self, "Save G-code", str(Path.cwd() / "output.gcode"), "G-code (*.gcode);;Text files (*.txt)")
+        if p:
+            with open(p, "w", encoding="utf-8") as f:
+                f.write(text)
+
+    def on_visualize(self):
+        feed, depth, clear, root_chord, root_thickness, tip_chord, tip_thickness, length, wire_l, num_points = self._params()
+        # Get points for root and tip airfoils
+        airfoil_type = self.airfoil_type.currentText()
+        naca_code = None
+        dat_path = None
+        
+        if airfoil_type == "NACA":
+            naca_code = self.naca_input.text().strip()
+        elif airfoil_type == "File-based":
+            dat_path = self.file_input.text().strip() or self.selected_dat
+        
+        if naca_code:
+            upper, lower = gcodegen.get_naca_airfoil(naca_code, num_points=num_points)
+        elif dat_path:
+            upper, lower = gcodegen.load_airfoil_from_dat(dat_path)
+        else:
+            upper, lower = None, None
+            
+        root_points = gcodegen.get_airfoil_points(root_chord, root_thickness, upper, lower)
+        tip_points = gcodegen.get_airfoil_points(tip_chord, tip_thickness, upper, lower)
+        if not root_points or not tip_points:
+            return
+        # 3D plot of wing surface
+        fig = plt.figure(figsize=(10, 8))
+        ax = fig.add_subplot(111, projection='3d')
+        # Root airfoil at y = -length/2
+        y_root = -length / 2
+        x_root, z_root = zip(*root_points)
+        # Tip airfoil at y = length/2, shifted so TE aligns with root TE
+        y_tip = length / 2
+        shift_x = root_chord - tip_chord
+        x_tip, z_tip = zip(*tip_points)
+        x_tip_shifted = [x + shift_x for x in x_tip]
+        # Create surface mesh
+        import numpy as np
+        # Assume same number of points
+        n = len(x_root)
+        X = np.array([x_root, x_tip_shifted])
+        Y = np.array([[y_root] * n, [y_tip] * n])
+        Z = np.array([z_root, z_tip])
+        ax.plot_surface(X, Y, Z, color='blue', alpha=0.7)
+        ax.set_xlabel('Chord (mm)')
+        ax.set_ylabel('Span (mm)')
+        ax.set_zlabel('Thickness (mm)')
+        profile_name = f"NACA {naca_code}" if naca_code else (Path(self.selected_dat).stem if self.selected_dat else "Clark-Y")
+        ax.set_title(f'{profile_name} Wing Surface')
+        # Set equal aspect
+        all_x = list(x_root) + x_tip_shifted
+        max_range = max(max(all_x) - min(all_x), length, max(z_root) - min(z_root))
+        mid_x = (max(all_x) + min(all_x)) / 2
+        mid_y = 0
+        mid_z = (max(z_root) + min(z_root)) / 2
+        ax.set_xlim(mid_x - max_range/2, mid_x + max_range/2)
+        ax.set_ylim(mid_y - max_range/2, mid_y + max_range/2)
+        ax.set_zlim(mid_z - max_range/2, mid_z + max_range/2)
+        ax.view_init(elev=20, azim=45)
+        plt.show()
+
+    def on_visualize_gcode(self):
+        feed, depth, clear, root_chord, root_thickness, tip_chord, tip_thickness, length, wire_l, num_points = self._params()
+        # Generate G-code
+        airfoil_type = self.airfoil_type.currentText()
+        naca_code = None
+        dat_path = None
+
+        if airfoil_type == "NACA":
+            naca_code = self.naca_input.text().strip()
+        elif airfoil_type == "File-based":
+            dat_path = self.file_input.text().strip() or self.selected_dat
+
+        g = gcodegen.tapered_airfoil(root_chord, root_thickness, tip_chord, tip_thickness, length,
+                                    feedrate=feed, cut_depth=depth, clearance=clear, wire_length=wire_l,
+                                    dat_path=dat_path, naca_code=naca_code, num_points=num_points)
+        # Parse points
+        points = gcodegen.parse_gcode_path(g)
+        # Extract root and tip coordinates
+        root_x = []
+        root_z = []
+        tip_x = []
+        tip_z = []
+        for x, y, z, a in points:
+            root_x.append(x)  # root chord
+            root_z.append(y)  # root thickness
+            tip_x.append(a)   # tip chord
+            tip_z.append(z)   # tip thickness
+        # 3D plot of cutting paths
+        fig = plt.figure(figsize=(10, 8))
+        ax = fig.add_subplot(111, projection='3d')
+        # Root path at span = 0
+        if root_x:
+            span_r = [0] * len(root_x)
+            ax.plot(root_x, span_r, root_z, label='Root Cutting Path', color='blue')
+        # Tip path at span = length
+        if tip_x:
+            span_t = [length] * len(tip_x)
+            ax.plot(tip_x, span_t, tip_z, label='Tip Cutting Path', color='red')
+        ax.set_xlabel('Chord (X mm)')
+        ax.set_ylabel('Span (Y mm)')
+        ax.set_zlabel('Thickness (Z mm)')
+        ax.legend()
+        # Set equal aspect
+        all_x = root_x + tip_x
+        all_span = [0] * len(root_x) + [length] * len(tip_x)
+        all_thickness = root_z + tip_z
+        if all_x and all_thickness:
+            max_range = max(max(all_x) - min(all_x), max(all_span) - min(all_span), max(all_thickness) - min(all_thickness))
+            mid_x = (max(all_x) + min(all_x)) / 2
+            mid_y = (max(all_span) + min(all_span)) / 2
+            mid_z = (max(all_thickness) + min(all_thickness)) / 2
+            ax.set_xlim(mid_x - max_range/2, mid_x + max_range/2)
+            ax.set_ylim(mid_y - max_range/2, mid_y + max_range/2)
+            ax.set_zlim(mid_z - max_range/2, mid_z + max_range/2)
+        ax.view_init(elev=20, azim=45)
+        plt.show()
+
+
+def main():
+    app = QApplication(sys.argv)
+    w = MainWindow()
+    w.show()
+    sys.exit(app.exec())
+
+
+if __name__ == "__main__":
+    main()
