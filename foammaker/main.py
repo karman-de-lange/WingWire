@@ -40,7 +40,7 @@ class MainWindow(QMainWindow):
         # Common parameters
         param_layout = QHBoxLayout()
         param_layout.addWidget(QLabel("Feedrate:"))
-        self.feed_input = QLineEdit("800")
+        self.feed_input = QLineEdit("200")
         param_layout.addWidget(self.feed_input)
         param_layout.addWidget(QLabel("Cut depth:"))
         self.depth_input = QLineEdit("5")
@@ -74,11 +74,21 @@ class MainWindow(QMainWindow):
         param_layout.addWidget(self.num_points_input)
         v.addLayout(param_layout)
 
+        # Connect parameter inputs to auto-generate
+        self.feed_input.textChanged.connect(self.on_airfoil)
+        self.depth_input.textChanged.connect(self.on_airfoil)
+        self.clear_input.textChanged.connect(self.on_airfoil)
+        self.root_w_input.textChanged.connect(self.on_airfoil)
+        self.root_h_input.textChanged.connect(self.on_airfoil)
+        self.tip_w_input.textChanged.connect(self.on_airfoil)
+        self.tip_h_input.textChanged.connect(self.on_airfoil)
+        self.length_input.textChanged.connect(self.on_airfoil)
+        self.wire_l_input.textChanged.connect(self.on_airfoil)
+        self.foam_thickness_input.textChanged.connect(self.on_airfoil)
+        self.num_points_input.textChanged.connect(self.on_airfoil)
+
         # shape controls
         shape_layout = QHBoxLayout()
-        btn_airfoil = QPushButton("Airfoil")
-        btn_airfoil.clicked.connect(self.on_airfoil)
-        shape_layout.addWidget(btn_airfoil)
         btn_select_dat = QPushButton("Select Airfoil .dat")
         btn_select_dat.clicked.connect(self.on_select_dat)
         shape_layout.addWidget(btn_select_dat)
@@ -101,8 +111,6 @@ class MainWindow(QMainWindow):
         # selected dat file
         self.dat_label = QLabel("Using Clark-Y (default)")
         v.addWidget(self.dat_label)
-
-        self.on_airfoil_type_changed("Clark-Y (default)")
 
         # calculations view
         self.calc_view = QLabel()
@@ -136,6 +144,11 @@ class MainWindow(QMainWindow):
 
         v.addWidget(splitter)
 
+        self.on_airfoil_type_changed("Clark-Y (default)")
+
+        # Auto-generate G-code on app start
+        self.on_airfoil()
+
     def on_airfoil_type_changed(self, text):
         # Clear existing widgets
         while self.airfoil_params_layout.count():
@@ -148,14 +161,17 @@ class MainWindow(QMainWindow):
             self.selected_dat = None
             self.naca_input.setParent(None)
             self.file_input.setParent(None)
+            self.on_airfoil()
         elif text == "NACA":
             self.dat_label.setText("")
             self.naca_label = QLabel("NACA Code:")
             self.airfoil_params_layout.addWidget(self.naca_label)
             self.airfoil_params_layout.addWidget(self.naca_input)
             self.naca_input.setParent(self.airfoil_params_widget)
+            self.naca_input.textChanged.connect(self.on_airfoil)
             self.file_input.setParent(None)
             self.selected_dat = None
+            self.on_airfoil()
         elif text == "File-based":
             self.dat_label.setText("")
             self.file_label = QLabel("File Path:")
@@ -164,6 +180,7 @@ class MainWindow(QMainWindow):
             self.file_input.setParent(self.airfoil_params_widget)
             self.naca_input.setParent(None)
             self.selected_dat = None
+            self.on_airfoil()
 
     def update_airfoil_views(self):
         """Update the 2D airfoil profile views for root and tip by parsing the G-code."""
@@ -294,6 +311,8 @@ class MainWindow(QMainWindow):
             self.selected_dat = p
             self.file_input.setText(p)
             self.dat_label.setText(f"Using: {Path(p).name}")
+            # Auto-generate G-code when file is selected
+            self.on_airfoil()
 
     def on_airfoil(self):
         feed, depth, clear, root_chord, root_thickness, tip_chord, tip_thickness, length, wire_l, foam_thickness, num_points = self._params()

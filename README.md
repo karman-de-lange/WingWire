@@ -14,7 +14,7 @@ FoamCutter generates G-code for hot wire foam cutting machines to create tapered
 Airfoil Type: [Clark-Y (default) | NACA | File-based]
 
 Common Parameters:
-├── Feedrate (mm/min): 800
+├── Feedrate (mm/min): 200
 ├── Cut depth (mm): 5  
 ├── Clearance (mm): 5
 ├── Root Chord (mm): 200
