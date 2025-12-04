@@ -285,8 +285,8 @@ def polyline(points: List[Point], feedrate: float = 800.0, cut_depth: float = 5.
     return "\n".join(lines) + "\n"
 
 
-def parse_gcode_path(gcode: str) -> List[Tuple[float, float, float, float]]:
-    """Parse G-code string and extract X,Y,Z,A coordinates of the cutting path."""
+def parse_gcode_path(gcode: str) -> List[Tuple[float, float, float, float, str]]:
+    """Parse G-code string and extract X,Y,Z,A coordinates and move type for all moves."""
     points = []
     current_x = 0.0
     current_y = 0.0
@@ -294,22 +294,65 @@ def parse_gcode_path(gcode: str) -> List[Tuple[float, float, float, float]]:
     current_a = 0.0
     for line in gcode.split('\n'):
         line = line.strip()
-        if not line or line.startswith('(') or line.startswith(';') or line.startswith('G21') or line.startswith('G90') or line.startswith('M2'):
+        if not line or line.startswith('(') or line.startswith(';') or line.startswith('G21') or line.startswith('G17') or line.startswith('G90') or line.startswith('M3') or line.startswith('M5'):
             continue
-        # Extract X, Y, Z, A from G0 or G1 commands
-        x_match = re.search(r'X(-?\d+\.?\d*)', line)
-        y_match = re.search(r'Y(-?\d+\.?\d*)', line)
-        z_match = re.search(r'Z(-?\d+\.?\d*)', line)
-        a_match = re.search(r'A(-?\d+\.?\d*)', line)
-        if x_match:
-            current_x = float(x_match.group(1))
-        if y_match:
-            current_y = float(y_match.group(1))
-        if z_match:
-            current_z = float(z_match.group(1))
-        if a_match:
-            current_a = float(a_match.group(1))
-        # Only add points for G1 moves (cutting moves), not G0 (rapid moves)
-        if line.startswith('G1') or ('G1' in line and ('X' in line or 'Y' in line or 'Z' in line or 'A' in line)):
-            points.append((current_x, current_y, current_z, current_a))
+        move_type = None
+        if line.startswith('G0'):
+            move_type = 'G0'
+        elif line.startswith('G1'):
+            move_type = 'G1'
+        if move_type:
+            # Extract X, Y, Z, A
+            x_match = re.search(r'X(-?\d+\.?\d*)', line)
+            y_match = re.search(r'Y(-?\d+\.?\d*)', line)
+            z_match = re.search(r'Z(-?\d+\.?\d*)', line)
+            a_match = re.search(r'A(-?\d+\.?\d*)', line)
+            new_x = current_x if not x_match else float(x_match.group(1))
+            new_y = current_y if not y_match else float(y_match.group(1))
+            new_z = current_z if not z_match else float(z_match.group(1))
+            new_a = current_a if not a_match else float(a_match.group(1))
+            # Add point with type
+            points.append((new_x, new_y, new_z, new_a, move_type))
+            current_x, current_y, current_z, current_a = new_x, new_y, new_z, new_a
     return points
+
+
+def parse_gcode_moves(gcode: str) -> List[dict]:
+    """Parse G-code string and extract all moves with type, coordinates, and feedrate."""
+    moves = []
+    current_x = 0.0
+    current_y = 0.0
+    current_z = 0.0
+    current_a = 0.0
+    current_f = None
+    for line in gcode.split('\n'):
+        line = line.strip()
+        if not line or line.startswith('(') or line.startswith(';') or line.startswith('G21') or line.startswith('G17') or line.startswith('G90') or line.startswith('M3') or line.startswith('M5'):
+            continue
+        move_type = None
+        if line.startswith('G0'):
+            move_type = 'G0'
+        elif line.startswith('G1'):
+            move_type = 'G1'
+        if move_type:
+            # Extract X, Y, Z, A, F
+            x_match = re.search(r'X(-?\d+\.?\d*)', line)
+            y_match = re.search(r'Y(-?\d+\.?\d*)', line)
+            z_match = re.search(r'Z(-?\d+\.?\d*)', line)
+            a_match = re.search(r'A(-?\d+\.?\d*)', line)
+            f_match = re.search(r'F(-?\d+\.?\d*)', line)
+            new_x = current_x if not x_match else float(x_match.group(1))
+            new_y = current_y if not y_match else float(y_match.group(1))
+            new_z = current_z if not z_match else float(z_match.group(1))
+            new_a = current_a if not a_match else float(a_match.group(1))
+            new_f = current_f if not f_match else float(f_match.group(1))
+            moves.append({
+                'type': move_type,
+                'x': new_x,
+                'y': new_y,
+                'z': new_z,
+                'a': new_a,
+                'f': new_f
+            })
+            current_x, current_y, current_z, current_a, current_f = new_x, new_y, new_z, new_a, new_f
+    return moves

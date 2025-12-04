@@ -1,10 +1,12 @@
 """Minimal PySide6 GUI for FoamCutter."""
 import sys
+import math
+import time
 from pathlib import Path
 from PySide6 import QtWidgets, QtCore
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
                                 QHBoxLayout, QPushButton, QLabel, QLineEdit, QTextEdit, QFileDialog, QSplitter)
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from matplotlib.backends.backend_qt5agg import FigureCanvasQTAgg
 import matplotlib.pyplot as plt
 from mpl_toolkits.mplot3d import Axes3D
@@ -98,9 +100,13 @@ class MainWindow(QMainWindow):
         btn_visualize_gcode = QPushButton("Visualize G-code")
         btn_visualize_gcode.clicked.connect(self.on_visualize_gcode)
         shape_layout.addWidget(btn_visualize_gcode)
-        btn_save = QPushButton("Save G-code")
+        btn_save = QPushButton("Save NC")
         btn_save.clicked.connect(self.on_save)
         shape_layout.addWidget(btn_save)
+        self.btn_simulate = QPushButton("Simulate Cutting")
+        self.btn_simulate.setStyleSheet("background-color: green; color: white;")
+        self.btn_simulate.clicked.connect(self.on_simulate)
+        shape_layout.addWidget(self.btn_simulate)
         v.addLayout(shape_layout)
 
         # NACA and file inputs (initially hidden)
@@ -118,6 +124,10 @@ class MainWindow(QMainWindow):
         # gcode view
         self.gcode_view = QTextEdit()
 
+        # simulation view
+        self.simulation_view = QTextEdit()
+        self.simulation_view.setPlaceholderText("Simulation output will appear here...")
+
         # Connect G-code changes to update airfoil views
         self.gcode_view.textChanged.connect(self.update_airfoil_views)
 
@@ -127,6 +137,7 @@ class MainWindow(QMainWindow):
         left_layout = QVBoxLayout(left_widget)
         left_layout.addWidget(self.calc_view)
         left_layout.addWidget(self.gcode_view)
+        left_layout.addWidget(self.simulation_view)
         splitter.addWidget(left_widget)
 
         right_widget = QWidget()
@@ -143,6 +154,8 @@ class MainWindow(QMainWindow):
         splitter.setSizes([400, 600])  # Left 40%, right 60%
 
         v.addWidget(splitter)
+
+        self.sim_running = False
 
         self.on_airfoil_type_changed("Clark-Y (default)")
 
@@ -196,59 +209,7 @@ class MainWindow(QMainWindow):
         try:
             # Parse G-code to get points
             points = gcodegen.parse_gcode_path(gcode_text)
-            if not points:
-                # Clear plots if no points
-                self.root_figure.clear()
-                self.root_canvas.draw()
-                self.tip_figure.clear()
-                self.tip_canvas.draw()
-                return
-
-            # Extract root and tip points
-            root_points = [(x, y) for x, y, z, a in points]  # x=root_x, y=root_z
-            tip_points = [(a, z) for x, y, z, a in points]   # a=tip_x, z=tip_z
-
-            # Update root plot
-            self.root_figure.clear()
-            if root_points:
-                ax_root = self.root_figure.add_subplot(111)
-                x_root, y_root = zip(*root_points)
-                # Add 10% padding
-                x_min, x_max = min(x_root), max(x_root)
-                y_min, y_max = min(y_root), max(y_root)
-                x_range = x_max - x_min
-                y_range = y_max - y_min
-                padding_x = x_range * 0.10
-                padding_y = y_range * 0.10
-                ax_root.set_xlim(x_min - padding_x, x_max + padding_x)
-                ax_root.set_ylim(y_min - padding_y, y_max + padding_y)
-                ax_root.plot(x_root, y_root, color='blue')
-                ax_root.set_title('Root Airfoil')
-                ax_root.set_xlabel('Chord (mm)')
-                ax_root.set_ylabel('Thickness (mm)')
-                ax_root.set_aspect('equal', adjustable='box')
-            self.root_canvas.draw()
-
-            # Update tip plot
-            self.tip_figure.clear()
-            if tip_points:
-                ax_tip = self.tip_figure.add_subplot(111)
-                x_tip, y_tip = zip(*tip_points)
-                # Add 10% padding
-                x_min, x_max = min(x_tip), max(x_tip)
-                y_min, y_max = min(y_tip), max(y_tip)
-                x_range = x_max - x_min
-                y_range = y_max - y_min
-                padding_x = x_range * 0.10
-                padding_y = y_range * 0.10
-                ax_tip.set_xlim(x_min - padding_x, x_max + padding_x)
-                ax_tip.set_ylim(y_min - padding_y, y_max + padding_y)
-                ax_tip.plot(x_tip, y_tip, color='red')
-                ax_tip.set_title('Tip Airfoil')
-                ax_tip.set_xlabel('Chord (mm)')
-                ax_tip.set_ylabel('Thickness (mm)')
-                ax_tip.set_aspect('equal', adjustable='box')
-            self.tip_canvas.draw()
+            self.update_airfoil_views_with_points(points)
 
         except Exception as e:
             # On parsing error, clear plots
@@ -257,6 +218,86 @@ class MainWindow(QMainWindow):
             self.root_canvas.draw()
             self.tip_figure.clear()
             self.tip_canvas.draw()
+
+    def update_airfoil_views_with_points(self, points):
+        """Update the 2D airfoil profile views with given points."""
+        if not points:
+            # Clear plots if no points
+            self.root_figure.clear()
+            self.root_canvas.draw()
+            self.tip_figure.clear()
+            self.tip_canvas.draw()
+            return
+
+        # Extract root and tip points with type
+        root_points = [(x, y, t) for x, y, z, a, t in points]  # x=root_x, y=root_z, t=type
+        tip_points = [(a, z, t) for x, y, z, a, t in points]   # a=tip_x, z=tip_z, t=type
+
+        # Update root plot
+        self.root_figure.clear()
+        if root_points:
+            ax_root = self.root_figure.add_subplot(111)
+            # Separate G0 and G1
+            g0_root = [(x, y) for x, y, t in root_points if t == 'G0']
+            g1_root = [(x, y) for x, y, t in root_points if t == 'G1']
+            # Use fixed limits if available (during simulation), else calculate
+            all_x = [x for x, y, t in root_points]
+            all_y = [y for x, y, t in root_points]
+            if hasattr(self, 'full_root_xlim'):
+                x_min, x_max = self.full_root_xlim
+                y_min, y_max = self.full_root_ylim
+            else:
+                x_min, x_max = min(all_x), max(all_x)
+                y_min, y_max = min(all_y), max(all_y)
+            x_range = x_max - x_min
+            y_range = y_max - y_min
+            padding_x = x_range * 0.10
+            padding_y = y_range * 0.10
+            ax_root.set_xlim(x_min - padding_x, x_max + padding_x)
+            ax_root.set_ylim(y_min - padding_y, y_max + padding_y)
+            if g0_root:
+                ax_root.plot(*zip(*g0_root), 'b--', linewidth=2, label='Rapid')
+            if g1_root:
+                ax_root.plot(*zip(*g1_root), 'r-', linewidth=2, label='Cutting')
+            ax_root.set_title('Root Airfoil')
+            ax_root.set_xlabel('Chord (mm)')
+            ax_root.set_ylabel('Thickness (mm)')
+            ax_root.set_aspect('equal', adjustable='box')
+            ax_root.legend()
+        self.root_canvas.draw()
+
+        # Update tip plot
+        self.tip_figure.clear()
+        if tip_points:
+            ax_tip = self.tip_figure.add_subplot(111)
+            # Separate G0 and G1
+            g0_tip = [(x, y) for x, y, t in tip_points if t == 'G0']
+            g1_tip = [(x, y) for x, y, t in tip_points if t == 'G1']
+            # Use fixed limits if available (during simulation), else calculate
+            all_x = [x for x, y, t in tip_points]
+            all_y = [y for x, y, t in tip_points]
+            if hasattr(self, 'full_tip_xlim'):
+                x_min, x_max = self.full_tip_xlim
+                y_min, y_max = self.full_tip_ylim
+            else:
+                x_min, x_max = min(all_x), max(all_x)
+                y_min, y_max = min(all_y), max(all_y)
+            x_range = x_max - x_min
+            y_range = y_max - y_min
+            padding_x = x_range * 0.10
+            padding_y = y_range * 0.10
+            ax_tip.set_xlim(x_min - padding_x, x_max + padding_x)
+            ax_tip.set_ylim(y_min - padding_y, y_max + padding_y)
+            if g0_tip:
+                ax_tip.plot(*zip(*g0_tip), 'b--', linewidth=2, label='Rapid')
+            if g1_tip:
+                ax_tip.plot(*zip(*g1_tip), 'r-', linewidth=2, label='Cutting')
+            ax_tip.set_title('Tip Airfoil')
+            ax_tip.set_xlabel('Chord (mm)')
+            ax_tip.set_ylabel('Thickness (mm)')
+            ax_tip.set_aspect('equal', adjustable='box')
+            ax_tip.legend()
+        self.tip_canvas.draw()
 
     def _params(self):
         try:
@@ -393,7 +434,7 @@ class MainWindow(QMainWindow):
         text = self.gcode_view.toPlainText()
         if not text:
             return
-        p, _ = QFileDialog.getSaveFileName(self, "Save G-code", str(Path.cwd() / "output.gcode"), "G-code (*.gcode);;Text files (*.txt)")
+        p, _ = QFileDialog.getSaveFileName(self, "Save NC", str(Path.cwd() / "output.nc"), "NC files (*.nc);;Text files (*.txt)")
         if p:
             with open(p, "w", encoding="utf-8") as f:
                 f.write(text)
@@ -479,7 +520,7 @@ class MainWindow(QMainWindow):
         root_z = []
         tip_x = []
         tip_z = []
-        for x, y, z, a in points:
+        for x, y, z, a, t in points:
             root_x.append(x)  # root chord
             root_z.append(y)  # root thickness
             tip_x.append(a)   # tip chord
@@ -513,6 +554,121 @@ class MainWindow(QMainWindow):
             ax.set_zlim(mid_z - max_range/2, mid_z + max_range/2)
         ax.view_init(elev=20, azim=45)
         plt.show()
+
+    def on_simulate(self):
+        if self.sim_running:
+            # Stop simulation
+            if hasattr(self, 'sim_timer'):
+                self.sim_timer.stop()
+            self.sim_running = False
+            self.btn_simulate.setText("Simulate Cutting")
+            self.btn_simulate.setStyleSheet("background-color: green; color: white;")
+            return
+
+        # Start simulation
+        gcode_text = self.gcode_view.toPlainText().strip()
+        if not gcode_text:
+            return
+        moves = gcodegen.parse_gcode_moves(gcode_text)
+        if not moves:
+            return
+
+        # Clear simulation view
+        self.simulation_view.clear()
+
+        # Clear airfoil views for simulation start
+        self.update_airfoil_views_with_points([])
+
+        # Simulation parameters
+        scale = 1.0  # real-time scale
+        current_pos = {'x': 0.0, 'y': 0.0, 'z': 0.0, 'a': 0.0}
+        sim_time = 0.0
+        log_entries = []
+        cutting_points = []
+
+        rapid_feedrate = 2000.0  # mm/min, assume rapid traverse speed
+        for move in moves:
+            dx = move['x'] - current_pos['x']
+            dy = move['y'] - current_pos['y']
+            dz = move['z'] - current_pos['z']
+            da = move['a'] - current_pos['a']
+            dist = math.sqrt(dx**2 + dy**2 + dz**2 + da**2)
+
+            if dist > 0:
+                if move['type'] == 'G1' and move['f']:
+                    speed = move['f']
+                else:
+                    speed = rapid_feedrate
+                time_taken = (dist / speed) * 60  # speed in units/min, time in seconds
+            else:
+                time_taken = 0.0  # no movement
+
+            sim_time += time_taken
+
+            # Determine action
+            if move['type'] == 'G1':
+                action = "Cutting"
+            elif move['z'] > current_pos['z']:
+                action = "Retracting"
+            else:
+                action = "Rapid move"
+
+            line = f"Timestamp: {sim_time:.2f}s - {action} to XY({move['x']:.2f}, {move['y']:.2f}) AZ({move['a']:.2f}, {move['z']:.2f})"
+            is_cutting = move['type'] == 'G1'
+            log_entries.append((sim_time, line, is_cutting))
+
+            if is_cutting:
+                cutting_points.append((move['x'], move['y'], move['z'], move['a']))
+
+            current_pos = {'x': move['x'], 'y': move['y'], 'z': move['z'], 'a': move['a']}
+
+        # Calculate fixed plot limits from full points
+        points = gcodegen.parse_gcode_path(gcode_text)
+        if points:
+            root_points = [(x, y) for x, y, z, a, t in points]
+            tip_points = [(a, z) for x, y, z, a, t in points]
+            if root_points:
+                x_root, y_root = zip(*root_points)
+                self.full_root_xlim = (min(x_root), max(x_root))
+                self.full_root_ylim = (min(y_root), max(y_root))
+            if tip_points:
+                x_tip, y_tip = zip(*tip_points)
+                self.full_tip_xlim = (min(x_tip), max(x_tip))
+                self.full_tip_ylim = (min(y_tip), max(y_tip))
+
+        # Start real-time display
+        self.sim_log = log_entries
+        self.sim_points = points  # all points with types
+        self.sim_index = 0
+        self.sim_start_time = time.time()
+        self.sim_scale = scale
+        if hasattr(self, 'sim_timer'):
+            self.sim_timer.stop()
+        self.sim_timer = QTimer()
+        self.sim_timer.timeout.connect(self.update_simulation)
+        self.sim_timer.start(50)  # update every 50ms
+
+        self.sim_running = True
+        self.btn_simulate.setText("Stop")
+        self.btn_simulate.setStyleSheet("background-color: red; color: white;")
+
+    def update_simulation(self):
+        if not hasattr(self, 'sim_log') or self.sim_index >= len(self.sim_log):
+            self.sim_timer.stop()
+            self.sim_running = False
+            self.btn_simulate.setText("Simulate Cutting")
+            self.btn_simulate.setStyleSheet("background-color: green; color: white;")
+            return
+        elapsed = (time.time() - self.sim_start_time) * self.sim_scale
+        while self.sim_index < len(self.sim_log) and self.sim_log[self.sim_index][0] <= elapsed:
+            self.simulation_view.append(self.sim_log[self.sim_index][1])
+            self.sim_index += 1
+            self.update_airfoil_views_with_points(self.sim_points[:self.sim_index])
+        if self.sim_index >= len(self.sim_log):
+            self.sim_timer.stop()
+            self.sim_running = False
+            self.btn_simulate.setText("Simulate Cutting")
+            self.btn_simulate.setStyleSheet("background-color: green; color: white;")
 
 
 def main():
