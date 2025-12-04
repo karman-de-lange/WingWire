@@ -3,7 +3,9 @@ import sys
 from pathlib import Path
 from PySide6 import QtWidgets, QtCore
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
-                               QHBoxLayout, QPushButton, QLabel, QLineEdit, QTextEdit, QFileDialog)
+                                QHBoxLayout, QPushButton, QLabel, QLineEdit, QTextEdit, QFileDialog, QSplitter)
+from PySide6.QtCore import Qt
+from matplotlib.backends.backend_qt5agg import FigureCanvasQTAgg
 import matplotlib.pyplot as plt
 from mpl_toolkits.mplot3d import Axes3D
 import numpy as np
@@ -64,6 +66,9 @@ class MainWindow(QMainWindow):
         param_layout.addWidget(QLabel("Wire Length:"))
         self.wire_l_input = QLineEdit("15")
         param_layout.addWidget(self.wire_l_input)
+        param_layout.addWidget(QLabel("Foam Thickness:"))
+        self.foam_thickness_input = QLineEdit("25")
+        param_layout.addWidget(self.foam_thickness_input)
         param_layout.addWidget(QLabel("Num Points:"))
         self.num_points_input = QLineEdit("100")
         param_layout.addWidget(self.num_points_input)
@@ -101,11 +106,35 @@ class MainWindow(QMainWindow):
 
         # calculations view
         self.calc_view = QLabel()
-        v.addWidget(self.calc_view)
 
         # gcode view
         self.gcode_view = QTextEdit()
-        v.addWidget(self.gcode_view)
+
+        # Connect G-code changes to update airfoil views
+        self.gcode_view.textChanged.connect(self.update_airfoil_views)
+
+        # Create splitter for left (editor) and right (ISO view)
+        splitter = QSplitter(Qt.Horizontal)
+        left_widget = QWidget()
+        left_layout = QVBoxLayout(left_widget)
+        left_layout.addWidget(self.calc_view)
+        left_layout.addWidget(self.gcode_view)
+        splitter.addWidget(left_widget)
+
+        right_widget = QWidget()
+        right_layout = QVBoxLayout(right_widget)
+        # Root airfoil plot
+        self.root_figure = plt.Figure()
+        self.root_canvas = FigureCanvasQTAgg(self.root_figure)
+        right_layout.addWidget(self.root_canvas)
+        # Tip airfoil plot
+        self.tip_figure = plt.Figure()
+        self.tip_canvas = FigureCanvasQTAgg(self.tip_figure)
+        right_layout.addWidget(self.tip_canvas)
+        splitter.addWidget(right_widget)
+        splitter.setSizes([400, 600])  # Left 40%, right 60%
+
+        v.addWidget(splitter)
 
     def on_airfoil_type_changed(self, text):
         # Clear existing widgets
@@ -113,7 +142,7 @@ class MainWindow(QMainWindow):
             child = self.airfoil_params_layout.takeAt(0)
             if child.widget():
                 child.widget().deleteLater()
-        
+
         if text == "Clark-Y (default)":
             self.dat_label.setText("Using Clark-Y (default)")
             self.selected_dat = None
@@ -135,6 +164,82 @@ class MainWindow(QMainWindow):
             self.file_input.setParent(self.airfoil_params_widget)
             self.naca_input.setParent(None)
             self.selected_dat = None
+
+    def update_airfoil_views(self):
+        """Update the 2D airfoil profile views for root and tip by parsing the G-code."""
+        gcode_text = self.gcode_view.toPlainText().strip()
+        if not gcode_text:
+            # Clear plots if no G-code
+            self.root_figure.clear()
+            self.root_canvas.draw()
+            self.tip_figure.clear()
+            self.tip_canvas.draw()
+            return
+
+        try:
+            # Parse G-code to get points
+            points = gcodegen.parse_gcode_path(gcode_text)
+            if not points:
+                # Clear plots if no points
+                self.root_figure.clear()
+                self.root_canvas.draw()
+                self.tip_figure.clear()
+                self.tip_canvas.draw()
+                return
+
+            # Extract root and tip points
+            root_points = [(x, y) for x, y, z, a in points]  # x=root_x, y=root_z
+            tip_points = [(a, z) for x, y, z, a in points]   # a=tip_x, z=tip_z
+
+            # Update root plot
+            self.root_figure.clear()
+            if root_points:
+                ax_root = self.root_figure.add_subplot(111)
+                x_root, y_root = zip(*root_points)
+                # Add 10% padding
+                x_min, x_max = min(x_root), max(x_root)
+                y_min, y_max = min(y_root), max(y_root)
+                x_range = x_max - x_min
+                y_range = y_max - y_min
+                padding_x = x_range * 0.10
+                padding_y = y_range * 0.10
+                ax_root.set_xlim(x_min - padding_x, x_max + padding_x)
+                ax_root.set_ylim(y_min - padding_y, y_max + padding_y)
+                ax_root.plot(x_root, y_root, color='blue')
+                ax_root.set_title('Root Airfoil')
+                ax_root.set_xlabel('Chord (mm)')
+                ax_root.set_ylabel('Thickness (mm)')
+                ax_root.set_aspect('equal', adjustable='box')
+            self.root_canvas.draw()
+
+            # Update tip plot
+            self.tip_figure.clear()
+            if tip_points:
+                ax_tip = self.tip_figure.add_subplot(111)
+                x_tip, y_tip = zip(*tip_points)
+                # Add 10% padding
+                x_min, x_max = min(x_tip), max(x_tip)
+                y_min, y_max = min(y_tip), max(y_tip)
+                x_range = x_max - x_min
+                y_range = y_max - y_min
+                padding_x = x_range * 0.10
+                padding_y = y_range * 0.10
+                ax_tip.set_xlim(x_min - padding_x, x_max + padding_x)
+                ax_tip.set_ylim(y_min - padding_y, y_max + padding_y)
+                ax_tip.plot(x_tip, y_tip, color='red')
+                ax_tip.set_title('Tip Airfoil')
+                ax_tip.set_xlabel('Chord (mm)')
+                ax_tip.set_ylabel('Thickness (mm)')
+                ax_tip.set_aspect('equal', adjustable='box')
+            self.tip_canvas.draw()
+
+        except Exception as e:
+            # On parsing error, clear plots
+            print(f"Error parsing G-code: {e}")
+            self.root_figure.clear()
+            self.root_canvas.draw()
+            self.tip_figure.clear()
+            self.tip_canvas.draw()
 
     def _params(self):
         try:
@@ -174,10 +279,14 @@ class MainWindow(QMainWindow):
         except Exception:
             wire_l = 15.0
         try:
+            foam_thickness = float(self.foam_thickness_input.text())
+        except Exception:
+            foam_thickness = 25.0
+        try:
             num_points = int(self.num_points_input.text())
         except Exception:
             num_points = 100
-        return feed, depth, clearance, root_w, root_h, tip_w, tip_h, length, wire_l, num_points
+        return feed, depth, clearance, root_w, root_h, tip_w, tip_h, length, wire_l, foam_thickness, num_points
 
     def on_select_dat(self):
         p, _ = QFileDialog.getOpenFileName(self, "Select Airfoil .dat File", str(Path.cwd()), "DAT files (*.dat);;All files (*)")
@@ -187,7 +296,7 @@ class MainWindow(QMainWindow):
             self.dat_label.setText(f"Using: {Path(p).name}")
 
     def on_airfoil(self):
-        feed, depth, clear, root_chord, root_thickness, tip_chord, tip_thickness, length, wire_l, num_points = self._params()
+        feed, depth, clear, root_chord, root_thickness, tip_chord, tip_thickness, length, wire_l, foam_thickness, num_points = self._params()
         # Clear previous G-code
         self.gcode_view.clear()
         
@@ -201,9 +310,9 @@ class MainWindow(QMainWindow):
             dat_path = self.file_input.text().strip() or self.selected_dat
         
         # Generate G-code for tapered airfoil wing
-        g = gcodegen.tapered_airfoil(root_chord, root_thickness, tip_chord, tip_thickness, length,
-                                   feedrate=feed, cut_depth=depth, clearance=clear, wire_length=wire_l,
-                                   dat_path=dat_path, naca_code=naca_code, num_points=num_points)
+        g = gcodegen.tapered_airfoil(root_chord, root_thickness, tip_chord, tip_thickness, length, foam_thickness,
+                                     feedrate=feed, cut_depth=depth, clearance=clear, wire_length=wire_l,
+                                     dat_path=dat_path, naca_code=naca_code, num_points=num_points)
         self.gcode_view.setPlainText(g)
         # display calculations
         calc_text = f"Root Chord: {root_chord}, Thickness: {root_thickness}\n" \
@@ -211,6 +320,8 @@ class MainWindow(QMainWindow):
                     f"Span: {length}, Wire Length: {wire_l}\n" \
                     f"Airfoil: {airfoil_type}, Points: {num_points}"
         self.calc_view.setText(calc_text)
+        # Update airfoil views
+        self.update_airfoil_views()
 
     def _generate_tapered_rect(self, feed, depth, clear, root_w, root_h, tip_w, tip_h, length, wire_l):
         """Generate G-code for a tapered rectangle (wing-like shape)."""
@@ -269,7 +380,7 @@ class MainWindow(QMainWindow):
                 f.write(text)
 
     def on_visualize(self):
-        feed, depth, clear, root_chord, root_thickness, tip_chord, tip_thickness, length, wire_l, num_points = self._params()
+        feed, depth, clear, root_chord, root_thickness, tip_chord, tip_thickness, length, wire_l, foam_thickness, num_points = self._params()
         # Get points for root and tip airfoils
         airfoil_type = self.airfoil_type.currentText()
         naca_code = None
@@ -328,7 +439,7 @@ class MainWindow(QMainWindow):
         plt.show()
 
     def on_visualize_gcode(self):
-        feed, depth, clear, root_chord, root_thickness, tip_chord, tip_thickness, length, wire_l, num_points = self._params()
+        feed, depth, clear, root_chord, root_thickness, tip_chord, tip_thickness, length, wire_l, foam_thickness, num_points = self._params()
         # Generate G-code
         airfoil_type = self.airfoil_type.currentText()
         naca_code = None
@@ -339,9 +450,9 @@ class MainWindow(QMainWindow):
         elif airfoil_type == "File-based":
             dat_path = self.file_input.text().strip() or self.selected_dat
 
-        g = gcodegen.tapered_airfoil(root_chord, root_thickness, tip_chord, tip_thickness, length,
-                                    feedrate=feed, cut_depth=depth, clearance=clear, wire_length=wire_l,
-                                    dat_path=dat_path, naca_code=naca_code, num_points=num_points)
+        g = gcodegen.tapered_airfoil(root_chord, root_thickness, tip_chord, tip_thickness, length, foam_thickness,
+                                     feedrate=feed, cut_depth=depth, clearance=clear, wire_length=wire_l,
+                                     dat_path=dat_path, naca_code=naca_code, num_points=num_points)
         # Parse points
         points = gcodegen.parse_gcode_path(g)
         # Extract root and tip coordinates
@@ -388,7 +499,7 @@ class MainWindow(QMainWindow):
 def main():
     app = QApplication(sys.argv)
     w = MainWindow()
-    w.show()
+    w.showMaximized()
     sys.exit(app.exec())
 
 

@@ -216,7 +216,7 @@ def airfoil(chord: float, thickness: float, span: float = 0.0, feedrate: float =
     return "\n".join(lines) + "\n"
 
 
-def tapered_airfoil(root_chord: float, root_thickness: float, tip_chord: float, tip_thickness: float, length: float, feedrate: float = 800.0, cut_depth: float = 5.0, clearance: float = 60.0, wire_length: float = 60.0, dat_path: str = None, naca_code: str = None, num_points: int = 100) -> str:
+def tapered_airfoil(root_chord: float, root_thickness: float, tip_chord: float, tip_thickness: float, length: float, foam_thickness: float, feedrate: float = 800.0, cut_depth: float = 5.0, clearance: float = 60.0, wire_length: float = 60.0, dat_path: str = None, naca_code: str = None, num_points: int = 100) -> str:
     """Generate G-code for tapered airfoil wing by cutting the wing outline."""
     lines = header(feedrate=feedrate, clearance=clearance)
     lines.append(f"(Tapered Airfoil: root_chord={root_chord:.1f} root_thickness={root_thickness:.1f} tip_chord={tip_chord:.1f} tip_thickness={tip_thickness:.1f} span={length:.1f})")
@@ -238,11 +238,21 @@ def tapered_airfoil(root_chord: float, root_thickness: float, tip_chord: float, 
     shift_x = root_chord - tip_chord  # Align trailing edges
     tip_points = [(x + shift_x, z) for x, z in tip_points]
 
+    # Foam block thickness is passed as parameter
+
     # Move to start
     x0, z0 = root_points[0]
     a0, z0_tip = tip_points[0]
-    lines.append(_format_move(x=x0, y=z0, z=clearance, a=a0))
-    lines.append(_format_move(z=z0_tip, a=a0, f=feedrate))
+
+    # First move upward and over the foam block
+    lines.append(_format_move(x=x0, y=z0, z=clearance + foam_thickness, a=a0))
+
+    # Move to end of block (tip position)
+    lines.append(_format_move(x=a0, y=z0_tip, z=clearance + foam_thickness, a=a0))
+
+    # Descend to the start of the cut
+    lines.append(_format_move(x=a0, y=z0_tip, z=clearance, a=a0))
+    lines.append(_format_move(x=a0, y=z0_tip, z=z0_tip, a=a0, f=feedrate))
 
     # Cut contour
     for i, (x, z) in enumerate(root_points[1:], 1):
