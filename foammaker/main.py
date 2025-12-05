@@ -125,6 +125,20 @@ class MainWindow(QMainWindow):
         dimensions_layout.addWidget(dimensions_group)
         tab_widget.addTab(dimensions_tab, "Wing Dimensions")
 
+        # Foam Block Tab
+        foam_tab = QWidget()
+        foam_layout = QVBoxLayout(foam_tab)
+        foam_group = QGroupBox("Foam Block Dimensions")
+        foam_form = QFormLayout(foam_group)
+        self.foam_width_input = QLineEdit("300")
+        foam_form.addRow("Foam Block Width (mm):", self.foam_width_input)
+        self.foam_height_input = QLineEdit("50")
+        foam_form.addRow("Foam Block Height (mm):", self.foam_height_input)
+        self.foam_depth_input = QLineEdit("200")
+        foam_form.addRow("Foam Block Depth (mm):", self.foam_depth_input)
+        foam_layout.addWidget(foam_group)
+        tab_widget.addTab(foam_tab, "Foam Block")
+
         v.addWidget(tab_widget)
 
         # Connect parameter inputs to auto-generate
@@ -138,6 +152,9 @@ class MainWindow(QMainWindow):
         self.length_input.textChanged.connect(self.on_airfoil)
         self.wire_l_input.textChanged.connect(self.on_airfoil)
         self.foam_thickness_input.textChanged.connect(self.on_airfoil)
+        self.foam_width_input.textChanged.connect(self.on_airfoil)
+        self.foam_height_input.textChanged.connect(self.on_airfoil)
+        self.foam_depth_input.textChanged.connect(self.on_airfoil)
         self.num_points_input.textChanged.connect(self.on_airfoil)
 
         # NACA and file inputs (initially hidden)
@@ -271,6 +288,9 @@ class MainWindow(QMainWindow):
             # Use fixed limits if available (during simulation), else calculate
             all_x = [x for x, y, t in root_points]
             all_y = [y for x, y, t in root_points]
+            # Include foam block dimensions
+            all_x.extend([0, self.foam_width])
+            all_y.extend([0, self.foam_height])
             if hasattr(self, 'full_root_xlim'):
                 x_min, x_max = self.full_root_xlim
                 y_min, y_max = self.full_root_ylim
@@ -283,6 +303,9 @@ class MainWindow(QMainWindow):
             padding_y = y_range * 0.10
             ax_root.set_xlim(x_min - padding_x, x_max + padding_x)
             ax_root.set_ylim(y_min - padding_y, y_max + padding_y)
+            # Add foam block rectangle
+            rect_root = plt.Rectangle((0, 0), self.foam_width, self.foam_height, fill=False, color='black', linewidth=1, alpha=0.5)
+            ax_root.add_patch(rect_root)
             # Plot lines between consecutive points based on the type of the move to the second point
             rapid_plotted = False
             cutting_plotted = False
@@ -312,6 +335,9 @@ class MainWindow(QMainWindow):
             # Use fixed limits if available (during simulation), else calculate
             all_x = [x for x, y, t in tip_points]
             all_y = [y for x, y, t in tip_points]
+            # Include foam block dimensions
+            all_x.extend([0, self.foam_width])
+            all_y.extend([0, self.foam_height])
             if hasattr(self, 'full_tip_xlim'):
                 x_min, x_max = self.full_tip_xlim
                 y_min, y_max = self.full_tip_ylim
@@ -324,6 +350,9 @@ class MainWindow(QMainWindow):
             padding_y = y_range * 0.10
             ax_tip.set_xlim(x_min - padding_x, x_max + padding_x)
             ax_tip.set_ylim(y_min - padding_y, y_max + padding_y)
+            # Add foam block rectangle
+            rect_tip = plt.Rectangle((0, 0), self.foam_width, self.foam_height, fill=False, color='black', linewidth=1, alpha=0.5)
+            ax_tip.add_patch(rect_tip)
             # Plot lines between consecutive points based on the type of the move to the second point
             rapid_plotted = False
             cutting_plotted = False
@@ -388,10 +417,22 @@ class MainWindow(QMainWindow):
         except Exception:
             foam_thickness = 25.0
         try:
+            foam_width = float(self.foam_width_input.text())
+        except Exception:
+            foam_width = 300.0
+        try:
+            foam_height = float(self.foam_height_input.text())
+        except Exception:
+            foam_height = 50.0
+        try:
+            foam_depth = float(self.foam_depth_input.text())
+        except Exception:
+            foam_depth = 200.0
+        try:
             num_points = int(self.num_points_input.text())
         except Exception:
             num_points = 100
-        return feed, depth, clearance, root_w, root_h, tip_w, tip_h, length, wire_l, foam_thickness, num_points
+        return feed, depth, clearance, root_w, root_h, tip_w, tip_h, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points
 
     def on_select_dat(self):
         p, _ = QFileDialog.getOpenFileName(self, "Select Airfoil .dat File", str(Path.cwd()), "DAT files (*.dat);;All files (*)")
@@ -403,7 +444,7 @@ class MainWindow(QMainWindow):
             self.on_airfoil()
 
     def on_airfoil(self):
-        feed, depth, clear, root_chord, root_thickness, tip_chord, tip_thickness, length, wire_l, foam_thickness, num_points = self._params()
+        feed, depth, clear, root_chord, root_thickness, tip_chord, tip_thickness, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points = self._params()
         # Clear previous G-code
         self.gcode_view.clear()
         
@@ -421,10 +462,16 @@ class MainWindow(QMainWindow):
                                       feedrate=feed, cut_depth=depth, clearance=clear, wire_length=wire_l,
                                       dat_path=dat_path, naca_code=naca_code, num_points=num_points)
         self.gcode_view.setPlainText(g)
+        # Store foam dimensions for 2D plots
+        self.foam_width = foam_width
+        self.foam_height = foam_height
+        self.foam_depth = foam_depth
+
         # display calculations
         calc_text = f"Root Chord: {root_chord}, Thickness: {root_thickness}\n" \
                     f"Tip Chord: {tip_chord}, Thickness: {tip_thickness}\n" \
                     f"Span: {length}, Wire Length: {wire_l}\n" \
+                    f"Foam Block: {foam_width}x{foam_height}x{foam_depth} mm\n" \
                     f"Airfoil: {airfoil_type}, Points: {num_points}"
         self.calc_view.setText(calc_text)
         # Update airfoil views
@@ -441,7 +488,7 @@ class MainWindow(QMainWindow):
                 f.write(text)
 
     def on_visualize(self):
-        feed, depth, clear, root_chord, root_thickness, tip_chord, tip_thickness, length, wire_l, foam_thickness, num_points = self._params()
+        feed, depth, clear, root_chord, root_thickness, tip_chord, tip_thickness, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points = self._params()
         # Get points for root and tip airfoils
         airfoil_type = self.airfoil_type.currentText()
         naca_code = None
@@ -482,17 +529,38 @@ class MainWindow(QMainWindow):
         Y = np.array([[y_root] * n, [y_tip] * n])
         Z = np.array([z_root, z_tip])
         ax.plot_surface(X, Y, Z, color='blue', alpha=0.7)
+        # Plot foam block wireframe
+        vertices = np.array([
+            [0, -foam_depth/2, 0],
+            [foam_width, -foam_depth/2, 0],
+            [foam_width, foam_depth/2, 0],
+            [0, foam_depth/2, 0],
+            [0, -foam_depth/2, foam_height],
+            [foam_width, -foam_depth/2, foam_height],
+            [foam_width, foam_depth/2, foam_height],
+            [0, foam_depth/2, foam_height]
+        ])
+        edges = [
+            [0,1], [1,2], [2,3], [3,0],
+            [4,5], [5,6], [6,7], [7,4],
+            [0,4], [1,5], [2,6], [3,7]
+        ]
+        for edge in edges:
+            ax.plot3D(vertices[edge, 0], vertices[edge, 1], vertices[edge, 2], color='black', linewidth=1, alpha=0.5)
+
         ax.set_xlabel('Chord (mm)')
         ax.set_ylabel('Span (mm)')
         ax.set_zlabel('Thickness (mm)')
         profile_name = f"NACA {naca_code}" if naca_code else (Path(self.selected_dat).stem if self.selected_dat else "Clark-Y")
-        ax.set_title(f'{profile_name} Wing Surface')
-        # Set equal aspect
-        all_x = list(x_root) + x_tip_shifted
-        max_range = max(max(all_x) - min(all_x), length, max(z_root) - min(z_root))
+        ax.set_title(f'{profile_name} Wing Surface with Foam Block')
+        # Set equal aspect including block
+        all_x = list(x_root) + x_tip_shifted + [0, foam_width]
+        all_y = [-foam_depth/2, foam_depth/2]
+        all_z = [0, foam_height]
+        max_range = max(max(all_x) - min(all_x), foam_depth, foam_height, max(z_root) - min(z_root))
         mid_x = (max(all_x) + min(all_x)) / 2
         mid_y = 0
-        mid_z = (max(z_root) + min(z_root)) / 2
+        mid_z = foam_height / 2
         ax.set_xlim(mid_x - max_range/2, mid_x + max_range/2)
         ax.set_ylim(mid_y - max_range/2, mid_y + max_range/2)
         ax.set_zlim(mid_z - max_range/2, mid_z + max_range/2)
@@ -500,7 +568,7 @@ class MainWindow(QMainWindow):
         plt.show()
 
     def on_visualize_gcode(self):
-        feed, depth, clear, root_chord, root_thickness, tip_chord, tip_thickness, length, wire_l, foam_thickness, num_points = self._params()
+        feed, depth, clear, root_chord, root_thickness, tip_chord, tip_thickness, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points = self._params()
         # Use the G-code from the text edit widget
         g = self.gcode_view.toPlainText().strip()
         if not g:
@@ -528,14 +596,33 @@ class MainWindow(QMainWindow):
         if tip_x:
             span_t = [length] * len(tip_x)
             ax.plot(tip_x, span_t, tip_z, label='Tip Cutting Path', color='red')
+        # Plot foam block wireframe
+        vertices = np.array([
+            [0, -foam_depth/2, 0],
+            [foam_width, -foam_depth/2, 0],
+            [foam_width, foam_depth/2, 0],
+            [0, foam_depth/2, 0],
+            [0, -foam_depth/2, foam_height],
+            [foam_width, -foam_depth/2, foam_height],
+            [foam_width, foam_depth/2, foam_height],
+            [0, foam_depth/2, foam_height]
+        ])
+        edges = [
+            [0,1], [1,2], [2,3], [3,0],
+            [4,5], [5,6], [6,7], [7,4],
+            [0,4], [1,5], [2,6], [3,7]
+        ]
+        for edge in edges:
+            ax.plot3D(vertices[edge, 0], vertices[edge, 1], vertices[edge, 2], color='black', linewidth=1, alpha=0.5)
+
         ax.set_xlabel('Chord (X mm)')
         ax.set_ylabel('Span (Y mm)')
         ax.set_zlabel('Thickness (Z mm)')
         ax.legend()
-        # Set equal aspect
-        all_x = root_x + tip_x
-        all_span = [0] * len(root_x) + [length] * len(tip_x)
-        all_thickness = root_z + tip_z
+        # Set equal aspect including block
+        all_x = root_x + tip_x + [0, foam_width]
+        all_span = [0] * len(root_x) + [length] * len(tip_x) + [-foam_depth/2, foam_depth/2]
+        all_thickness = root_z + tip_z + [0, foam_height]
         if all_x and all_thickness:
             max_range = max(max(all_x) - min(all_x), max(all_span) - min(all_span), max(all_thickness) - min(all_thickness))
             mid_x = (max(all_x) + min(all_x)) / 2
@@ -558,6 +645,7 @@ class MainWindow(QMainWindow):
             return
 
         # Start simulation
+        feed, depth, clear, root_chord, root_thickness, tip_chord, tip_thickness, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points = self._params()
         gcode_text = self.gcode_view.toPlainText().strip()
         if not gcode_text:
             return
@@ -614,19 +702,19 @@ class MainWindow(QMainWindow):
 
             current_pos = {'x': move['x'], 'y': move['y'], 'z': move['z'], 'a': move['a']}
 
-        # Calculate fixed plot limits from full points
+        # Calculate fixed plot limits from full points including foam block
         points = gcodegen.parse_gcode_path(gcode_text)
         if points:
             root_points = [(x, y) for x, y, z, a, t in points]
             tip_points = [(a, z) for x, y, z, a, t in points]
             if root_points:
                 x_root, y_root = zip(*root_points)
-                self.full_root_xlim = (min(x_root), max(x_root))
-                self.full_root_ylim = (min(y_root), max(y_root))
+                self.full_root_xlim = (min(list(x_root) + [0, self.foam_width]), max(list(x_root) + [0, self.foam_width]))
+                self.full_root_ylim = (min(list(y_root) + [0, self.foam_height]), max(list(y_root) + [0, self.foam_height]))
             if tip_points:
                 x_tip, y_tip = zip(*tip_points)
-                self.full_tip_xlim = (min(x_tip), max(x_tip))
-                self.full_tip_ylim = (min(y_tip), max(y_tip))
+                self.full_tip_xlim = (min(list(x_tip) + [0, self.foam_width]), max(list(x_tip) + [0, self.foam_width]))
+                self.full_tip_ylim = (min(list(y_tip) + [0, self.foam_height]), max(list(y_tip) + [0, self.foam_height]))
 
         # Start real-time display
         self.sim_log = log_entries
