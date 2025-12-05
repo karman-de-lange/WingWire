@@ -185,7 +185,7 @@ def circle(cx: float, cy: float, r: float, segments: int = 36, feedrate: float =
     return "\n".join(lines) + "\n"
 
 
-def tapered_airfoil(root_chord: float, root_thickness: float, tip_chord: float, tip_thickness: float, length: float, foam_height: float, feedrate: float = 800.0, cut_depth: float = 5.0, clearance: float = 60.0, wire_length: float = 60.0, dat_path: str = None, naca_code: str = None, num_points: int = 100) -> str:
+def tapered_airfoil(root_chord: float, root_thickness: float, tip_chord: float, tip_thickness: float, length: float, foam_height: float, feedrate: float = 800.0, clearance: float = 60.0, wire_length: float = 60.0, dat_path: str = None, naca_code: str = None, num_points: int = 100) -> str:
     """Generate G-code for tapered airfoil wing by cutting the wing outline."""
     lines = header(feedrate=feedrate, clearance=clearance)
     lines.append(f"(Tapered Airfoil: root_chord={root_chord:.1f} root_thickness={root_thickness:.1f} tip_chord={tip_chord:.1f} tip_thickness={tip_thickness:.1f} span={length:.1f})")
