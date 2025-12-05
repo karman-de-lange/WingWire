@@ -131,13 +131,13 @@ class MainWindow(QMainWindow):
         # Root and Tip Thickness side by side
         thickness_layout = QHBoxLayout()
         thickness_layout.addWidget(QLabel("Root:"))
-        self.root_h_input = QLineEdit("20")
+        self.root_h_input = QLineEdit("0")
         thickness_layout.addWidget(self.root_h_input)
         thickness_layout.addWidget(QLabel("Tip:"))
-        self.tip_h_input = QLineEdit("15")
+        self.tip_h_input = QLineEdit("0")
         thickness_layout.addWidget(self.tip_h_input)
         thickness_layout.addStretch()
-        dimensions_form.addRow("Thickness (mm):", thickness_layout)
+        dimensions_form.addRow("Thickness Change (%):", thickness_layout)
         self.length_input = QLineEdit("100")
         dimensions_form.addRow("Span Length (mm):", self.length_input)
         self.num_points_input = QLineEdit("100")
@@ -414,17 +414,18 @@ class MainWindow(QMainWindow):
         except Exception:
             root_w = 200.0
         try:
-            root_h = float(self.root_h_input.text())
+            root_h_percent = float(self.root_h_input.text())
         except Exception:
-            root_h = 20.0
+            root_h_percent = 0.0
         try:
             tip_w = float(self.tip_w_input.text())
         except Exception:
             tip_w = 150.0
         try:
-            tip_h = float(self.tip_h_input.text())
+            tip_h_percent = float(self.tip_h_input.text())
         except Exception:
-            tip_h = 15.0
+            tip_h_percent = 0.0
+        # Thickness percentages are returned as is
         try:
             length = float(self.length_input.text())
         except Exception:
@@ -450,7 +451,7 @@ class MainWindow(QMainWindow):
             num_points = int(self.num_points_input.text())
         except Exception:
             num_points = 100
-        return feed, depth, clearance, root_w, root_h, tip_w, tip_h, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points
+        return feed, depth, clearance, root_w, root_h_percent, tip_w, tip_h_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points
 
     def on_select_dat(self):
         p, _ = QFileDialog.getOpenFileName(self, "Select Airfoil .dat File", str(Path.cwd()), "DAT files (*.dat);;All files (*)")
@@ -463,7 +464,7 @@ class MainWindow(QMainWindow):
             self.on_airfoil()
 
     def on_airfoil(self):
-        feed, depth, clear, root_chord, root_thickness, tip_chord, tip_thickness, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points = self._params()
+        feed, depth, clear, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points = self._params()
         # Clear previous G-code
         self.gcode_view.clear()
         
@@ -475,11 +476,27 @@ class MainWindow(QMainWindow):
             naca_code = self.naca_input.text().strip()
         elif airfoil_type == "File-based":
             dat_path = self.file_input.text().strip() or self.selected_dat
-        
+
+        if naca_code:
+            upper, lower = gcodegen.get_naca_airfoil(naca_code, num_points=num_points)
+        elif dat_path:
+            upper, lower = gcodegen.load_airfoil_from_dat(dat_path)
+        else:
+            upper, lower = gcodegen.CLARK_Y_UPPER, gcodegen.CLARK_Y_LOWER
+
+        # Calculate original thickness
+        original_max_t = max(abs(yu - yl) for (xu, yu), (xl, yl) in zip(upper, lower))
+        original_root_thickness = original_max_t * root_chord
+        original_tip_thickness = original_max_t * tip_chord
+
+        # Apply percentage change
+        desired_root_thickness = original_root_thickness * (1 + root_percent / 100)
+        desired_tip_thickness = original_tip_thickness * (1 + tip_percent / 100)
+
         # Generate G-code for tapered airfoil wing
-        g = gcodegen.tapered_airfoil(root_chord, root_thickness, tip_chord, tip_thickness, length, foam_thickness,
-                                      feedrate=feed, cut_depth=depth, clearance=clear, wire_length=wire_l,
-                                      dat_path=dat_path, naca_code=naca_code, num_points=num_points)
+        g = gcodegen.tapered_airfoil(root_chord, desired_root_thickness, tip_chord, desired_tip_thickness, length, foam_thickness,
+                                       feedrate=feed, cut_depth=depth, clearance=clear, wire_length=wire_l,
+                                       dat_path=dat_path, naca_code=naca_code, num_points=num_points)
         self.gcode_view.setPlainText(g)
         # Store foam dimensions for 2D plots
         self.foam_width = foam_width
@@ -487,9 +504,9 @@ class MainWindow(QMainWindow):
         self.foam_depth = foam_depth
 
         # display calculations
-        calc_text = f"Root Chord: {root_chord}, Thickness: {root_thickness}\n" \
-                    f"Tip Chord: {tip_chord}, Thickness: {tip_thickness}\n" \
-                    f"Span: {length}, Wire Length: {wire_l}\n" \
+        calc_text = f"Root Chord: {root_chord}mm, Original Thickness: {original_root_thickness:.1f}mm, Change: {root_percent:.1f}%, Final: {desired_root_thickness:.1f}mm\n" \
+                    f"Tip Chord: {tip_chord}mm, Original Thickness: {original_tip_thickness:.1f}mm, Change: {tip_percent:.1f}%, Final: {desired_tip_thickness:.1f}mm\n" \
+                    f"Span: {length}mm, Wire Length: {wire_l}mm\n" \
                     f"Foam Block: {foam_width}x{foam_height}x{foam_depth} mm\n" \
                     f"Airfoil: {airfoil_type}, Points: {num_points}"
         self.calc_view.setText(calc_text)
@@ -509,7 +526,7 @@ class MainWindow(QMainWindow):
             self.status_label.setText(f"G-code saved to {Path(p).name}")
 
     def on_visualize(self):
-        feed, depth, clear, root_chord, root_thickness, tip_chord, tip_thickness, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points = self._params()
+        feed, depth, clear, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points = self._params()
         # Get points for root and tip airfoils
         airfoil_type = self.airfoil_type.currentText()
         naca_code = None
@@ -525,10 +542,19 @@ class MainWindow(QMainWindow):
         elif dat_path:
             upper, lower = gcodegen.load_airfoil_from_dat(dat_path)
         else:
-            upper, lower = None, None
+            upper, lower = gcodegen.CLARK_Y_UPPER, gcodegen.CLARK_Y_LOWER
+
+        # Calculate original thickness
+        original_max_t = max(abs(yu - yl) for (xu, yu), (xl, yl) in zip(upper, lower))
+        original_root_thickness = original_max_t * root_chord
+        original_tip_thickness = original_max_t * tip_chord
+
+        # Apply percentage change
+        desired_root_thickness = original_root_thickness * (1 + root_percent / 100)
+        desired_tip_thickness = original_tip_thickness * (1 + tip_percent / 100)
             
-        root_points = gcodegen.get_airfoil_points(root_chord, root_thickness, upper, lower)
-        tip_points = gcodegen.get_airfoil_points(tip_chord, tip_thickness, upper, lower)
+        root_points = gcodegen.get_airfoil_points(root_chord, desired_root_thickness, upper, lower)
+        tip_points = gcodegen.get_airfoil_points(tip_chord, desired_tip_thickness, upper, lower)
         if not root_points or not tip_points:
             return
         # 3D plot of wing surface
@@ -591,7 +617,7 @@ class MainWindow(QMainWindow):
         self.status_label.setText("3D wing visualization opened")
 
     def on_visualize_gcode(self):
-        feed, depth, clear, root_chord, root_thickness, tip_chord, tip_thickness, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points = self._params()
+        feed, depth, clear, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points = self._params()
         # Use the G-code from the text edit widget
         g = self.gcode_view.toPlainText().strip()
         if not g:
@@ -669,7 +695,7 @@ class MainWindow(QMainWindow):
             return
 
         # Start simulation
-        feed, depth, clear, root_chord, root_thickness, tip_chord, tip_thickness, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points = self._params()
+        feed, depth, clear, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points = self._params()
         gcode_text = self.gcode_view.toPlainText().strip()
         if not gcode_text:
             return
