@@ -24,47 +24,69 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(central)
         v = QVBoxLayout(central)
 
+        # selected dat file
+        self.dat_label = QLabel("Using Clark-Y (default)")
+        self.status_label = QLabel("Ready")
+        self.calc_view = QLabel()
+
+        # Dynamic airfoil parameters will be added to actions layout
+
+        # Action Buttons (back at top)
+        actions_group = QGroupBox("Actions")
+        self.actions_layout = QVBoxLayout(actions_group)
+        self.actions_layout.setSpacing(5)
         # Airfoil type selection
-        airfoil_layout = QHBoxLayout()
-        airfoil_layout.addWidget(QLabel("Airfoil Type:"))
+        airfoil_row = QHBoxLayout()
+        airfoil_row.setSpacing(5)
+        airfoil_row.addWidget(QLabel("Airfoil Type:"))
         from PySide6.QtWidgets import QComboBox
         self.airfoil_type = QComboBox()
         self.airfoil_type.addItems(["Clark-Y (default)", "NACA", "File-based"])
         self.airfoil_type.currentTextChanged.connect(self.on_airfoil_type_changed)
-        airfoil_layout.addWidget(self.airfoil_type)
-        airfoil_layout.addStretch()
-        v.addLayout(airfoil_layout)
-
-        # Dynamic airfoil parameters
-        self.airfoil_params_widget = QWidget()
-        self.airfoil_params_layout = QHBoxLayout(self.airfoil_params_widget)
-        v.addWidget(self.airfoil_params_widget)
-
-        # Action Buttons (back at top)
-        actions_group = QGroupBox("Actions")
-        actions_layout = QHBoxLayout(actions_group)
+        airfoil_row.addWidget(self.airfoil_type)
+        self.actions_layout.addLayout(airfoil_row)
+        # Dynamic inputs layout
+        self.dynamic_layout = QHBoxLayout()
+        self.dynamic_layout.setSpacing(5)
+        self.actions_layout.addLayout(self.dynamic_layout)
+        # Select dat button row
+        select_row = QHBoxLayout()
+        select_row.setSpacing(5)
         self.btn_select_dat = QPushButton("Select Airfoil .dat")
         self.btn_select_dat.setIcon(self.style().standardIcon(QStyle.SP_FileIcon))
         self.btn_select_dat.clicked.connect(self.on_select_dat)
-        actions_layout.addWidget(self.btn_select_dat)
+        select_row.addWidget(self.btn_select_dat)
+        self.actions_layout.addLayout(select_row)
+        # Visualize buttons row
+        visualize_row = QHBoxLayout()
+        visualize_row.setSpacing(5)
         self.btn_visualize = QPushButton("3D Visualize")
         self.btn_visualize.setIcon(self.style().standardIcon(QStyle.SP_ComputerIcon))
         self.btn_visualize.clicked.connect(self.on_visualize)
-        actions_layout.addWidget(self.btn_visualize)
+        visualize_row.addWidget(self.btn_visualize)
         self.btn_visualize_gcode = QPushButton("Visualize G-code")
         self.btn_visualize_gcode.setIcon(self.style().standardIcon(QStyle.SP_ComputerIcon))
         self.btn_visualize_gcode.clicked.connect(self.on_visualize_gcode)
-        actions_layout.addWidget(self.btn_visualize_gcode)
+        visualize_row.addWidget(self.btn_visualize_gcode)
+        self.actions_layout.addLayout(visualize_row)
+        # Action buttons row
+        action_row = QHBoxLayout()
+        action_row.setSpacing(5)
         self.btn_save = QPushButton("Save NC")
         self.btn_save.setIcon(self.style().standardIcon(QStyle.SP_DialogSaveButton))
         self.btn_save.clicked.connect(self.on_save)
-        actions_layout.addWidget(self.btn_save)
+        action_row.addWidget(self.btn_save)
         self.btn_simulate = QPushButton("Simulate Cutting")
         self.btn_simulate.setIcon(self.style().standardIcon(QStyle.SP_MediaPlay))
         self.btn_simulate.setStyleSheet("QPushButton { background-color: green; color: white; } QPushButton:pressed { background-color: darkgreen; }")
         self.btn_simulate.clicked.connect(self.on_simulate)
-        actions_layout.addWidget(self.btn_simulate)
-        v.addWidget(actions_group)
+        action_row.addWidget(self.btn_simulate)
+        self.actions_layout.addLayout(action_row)
+        # Status labels
+        self.actions_layout.addWidget(self.dat_label)
+        self.actions_layout.addWidget(self.status_label)
+        self.actions_layout.addWidget(self.calc_view)
+        # v.addWidget(actions_group)  # Removed to place next to tabs
 
         # Create Tab Widget for Parameters
         tab_widget = QTabWidget()
@@ -118,8 +140,6 @@ class MainWindow(QMainWindow):
         dimensions_form.addRow("Thickness (mm):", thickness_layout)
         self.length_input = QLineEdit("100")
         dimensions_form.addRow("Span Length (mm):", self.length_input)
-        self.foam_thickness_input = QLineEdit("25")
-        dimensions_form.addRow("Foam Thickness (mm):", self.foam_thickness_input)
         self.num_points_input = QLineEdit("100")
         dimensions_form.addRow("Number of Points:", self.num_points_input)
         dimensions_layout.addWidget(dimensions_group)
@@ -139,7 +159,11 @@ class MainWindow(QMainWindow):
         foam_layout.addWidget(foam_group)
         tab_widget.addTab(foam_tab, "Foam Block")
 
-        v.addWidget(tab_widget)
+        # Place tabs and buttons side by side
+        tabs_and_buttons = QHBoxLayout()
+        tabs_and_buttons.addWidget(tab_widget)
+        tabs_and_buttons.addWidget(actions_group)
+        v.addLayout(tabs_and_buttons)
 
         # Connect parameter inputs to auto-generate
         self.feed_input.textChanged.connect(self.on_airfoil)
@@ -151,7 +175,6 @@ class MainWindow(QMainWindow):
         self.tip_h_input.textChanged.connect(self.on_airfoil)
         self.length_input.textChanged.connect(self.on_airfoil)
         self.wire_l_input.textChanged.connect(self.on_airfoil)
-        self.foam_thickness_input.textChanged.connect(self.on_airfoil)
         self.foam_width_input.textChanged.connect(self.on_airfoil)
         self.foam_height_input.textChanged.connect(self.on_airfoil)
         self.foam_depth_input.textChanged.connect(self.on_airfoil)
@@ -161,13 +184,6 @@ class MainWindow(QMainWindow):
         self.naca_input = QLineEdit("2412")
         self.file_input = QLineEdit("")
         self.selected_dat = None
-
-        # selected dat file
-        self.dat_label = QLabel("Using Clark-Y (default)")
-        v.addWidget(self.dat_label)
-
-        # calculations view
-        self.calc_view = QLabel()
 
         # gcode view
         self.gcode_view = QTextEdit()
@@ -183,7 +199,6 @@ class MainWindow(QMainWindow):
         splitter = QSplitter(Qt.Horizontal)
         left_widget = QWidget()
         left_layout = QVBoxLayout(left_widget)
-        left_layout.addWidget(self.calc_view)
         left_layout.addWidget(self.gcode_view)
         left_layout.addWidget(self.simulation_view)
         splitter.addWidget(left_widget)
@@ -205,41 +220,45 @@ class MainWindow(QMainWindow):
 
         self.sim_running = False
 
+        # Initialize foam dimensions
+        self.foam_width = 300.0
+        self.foam_height = 50.0
+        self.foam_depth = 200.0
+
         self.on_airfoil_type_changed("Clark-Y (default)")
 
         # Auto-generate G-code on app start
         self.on_airfoil()
 
     def on_airfoil_type_changed(self, text):
-        # Clear existing widgets
-        while self.airfoil_params_layout.count():
-            child = self.airfoil_params_layout.takeAt(0)
+        # Clear existing dynamic widgets from dynamic layout
+        while self.dynamic_layout.count():
+            child = self.dynamic_layout.takeAt(0)
             if child.widget():
                 child.widget().deleteLater()
+
+        # Update button visibility based on airfoil type
+        self.btn_select_dat.setVisible(text == "File-based")
+        self.status_label.setText(f"Switched to {text} airfoil type")
+        # Other buttons are always visible for now
 
         if text == "Clark-Y (default)":
             self.dat_label.setText("Using Clark-Y (default)")
             self.selected_dat = None
-            self.naca_input.setParent(None)
-            self.file_input.setParent(None)
             self.on_airfoil()
         elif text == "NACA":
             self.dat_label.setText("")
             self.naca_label = QLabel("NACA Code:")
-            self.airfoil_params_layout.addWidget(self.naca_label)
-            self.airfoil_params_layout.addWidget(self.naca_input)
-            self.naca_input.setParent(self.airfoil_params_widget)
+            self.dynamic_layout.addWidget(self.naca_label)
+            self.dynamic_layout.addWidget(self.naca_input)
             self.naca_input.textChanged.connect(self.on_airfoil)
-            self.file_input.setParent(None)
             self.selected_dat = None
             self.on_airfoil()
         elif text == "File-based":
             self.dat_label.setText("")
             self.file_label = QLabel("File Path:")
-            self.airfoil_params_layout.addWidget(self.file_label)
-            self.airfoil_params_layout.addWidget(self.file_input)
-            self.file_input.setParent(self.airfoil_params_widget)
-            self.naca_input.setParent(None)
+            self.dynamic_layout.addWidget(self.file_label)
+            self.dynamic_layout.addWidget(self.file_input)
             self.selected_dat = None
             self.on_airfoil()
 
@@ -261,7 +280,7 @@ class MainWindow(QMainWindow):
 
         except Exception as e:
             # On parsing error, clear plots
-            print(f"Error parsing G-code: {e}")
+            self.status_label.setText(f"Error parsing G-code: {e}")
             self.root_figure.clear()
             self.root_canvas.draw()
             self.tip_figure.clear()
@@ -325,7 +344,8 @@ class MainWindow(QMainWindow):
             ax_root.set_xlabel('Chord (mm)')
             ax_root.set_ylabel('Thickness (mm)')
             ax_root.set_aspect('equal', adjustable='box')
-            ax_root.legend(loc='upper left', bbox_to_anchor=(1, 1))
+            if rapid_plotted or cutting_plotted:
+                ax_root.legend(loc='upper left', bbox_to_anchor=(1, 1))
         self.root_canvas.draw()
 
         # Update tip plot
@@ -372,7 +392,8 @@ class MainWindow(QMainWindow):
             ax_tip.set_xlabel('Chord (mm)')
             ax_tip.set_ylabel('Thickness (mm)')
             ax_tip.set_aspect('equal', adjustable='box')
-            ax_tip.legend(loc='upper left', bbox_to_anchor=(1, 1))
+            if rapid_plotted or cutting_plotted:
+                ax_tip.legend(loc='upper left', bbox_to_anchor=(1, 1))
         self.tip_canvas.draw()
 
     def _params(self):
@@ -413,10 +434,6 @@ class MainWindow(QMainWindow):
         except Exception:
             wire_l = 15.0
         try:
-            foam_thickness = float(self.foam_thickness_input.text())
-        except Exception:
-            foam_thickness = 25.0
-        try:
             foam_width = float(self.foam_width_input.text())
         except Exception:
             foam_width = 300.0
@@ -424,6 +441,7 @@ class MainWindow(QMainWindow):
             foam_height = float(self.foam_height_input.text())
         except Exception:
             foam_height = 50.0
+        foam_thickness = foam_height
         try:
             foam_depth = float(self.foam_depth_input.text())
         except Exception:
@@ -440,6 +458,7 @@ class MainWindow(QMainWindow):
             self.selected_dat = p
             self.file_input.setText(p)
             self.dat_label.setText(f"Using: {Path(p).name}")
+            self.status_label.setText(f"Selected airfoil file: {Path(p).name}")
             # Auto-generate G-code when file is selected
             self.on_airfoil()
 
@@ -474,6 +493,7 @@ class MainWindow(QMainWindow):
                     f"Foam Block: {foam_width}x{foam_height}x{foam_depth} mm\n" \
                     f"Airfoil: {airfoil_type}, Points: {num_points}"
         self.calc_view.setText(calc_text)
+        self.status_label.setText("G-code generated successfully")
         # Update airfoil views
         self.update_airfoil_views()
 
@@ -486,6 +506,7 @@ class MainWindow(QMainWindow):
         if p:
             with open(p, "w", encoding="utf-8") as f:
                 f.write(text)
+            self.status_label.setText(f"G-code saved to {Path(p).name}")
 
     def on_visualize(self):
         feed, depth, clear, root_chord, root_thickness, tip_chord, tip_thickness, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points = self._params()
@@ -566,6 +587,8 @@ class MainWindow(QMainWindow):
         ax.set_zlim(mid_z - max_range/2, mid_z + max_range/2)
         ax.view_init(elev=20, azim=45)
         plt.show()
+        self.status_label.setText("G-code cutting path visualization opened")
+        self.status_label.setText("3D wing visualization opened")
 
     def on_visualize_gcode(self):
         feed, depth, clear, root_chord, root_thickness, tip_chord, tip_thickness, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points = self._params()
@@ -642,6 +665,7 @@ class MainWindow(QMainWindow):
             self.sim_running = False
             self.btn_simulate.setText("Simulate Cutting")
             self.btn_simulate.setStyleSheet("background-color: green; color: white;")
+            self.status_label.setText("Simulation stopped")
             return
 
         # Start simulation
@@ -731,6 +755,7 @@ class MainWindow(QMainWindow):
         self.sim_running = True
         self.btn_simulate.setText("Stop")
         self.btn_simulate.setStyleSheet("background-color: red; color: white;")
+        self.status_label.setText("Simulation started")
 
     def update_simulation(self):
         if not hasattr(self, 'sim_log') or self.sim_index >= len(self.sim_log):
