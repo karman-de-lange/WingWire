@@ -268,9 +268,6 @@ class MainWindow(QMainWindow):
         self.root_figure.clear()
         if root_points:
             ax_root = self.root_figure.add_subplot(111)
-            # Separate G0 and G1
-            g0_root = [(x, y) for x, y, t in root_points if t == 'G0']
-            g1_root = [(x, y) for x, y, t in root_points if t == 'G1']
             # Use fixed limits if available (during simulation), else calculate
             all_x = [x for x, y, t in root_points]
             all_y = [y for x, y, t in root_points]
@@ -286,24 +283,32 @@ class MainWindow(QMainWindow):
             padding_y = y_range * 0.10
             ax_root.set_xlim(x_min - padding_x, x_max + padding_x)
             ax_root.set_ylim(y_min - padding_y, y_max + padding_y)
-            if g0_root:
-                ax_root.plot(*zip(*g0_root), 'b--', linewidth=2, label='Rapid')
-            if g1_root:
-                ax_root.plot(*zip(*g1_root), 'r-', linewidth=2, label='Cutting')
+            # Plot lines between consecutive points based on the type of the move to the second point
+            rapid_plotted = False
+            cutting_plotted = False
+            if len(root_points) > 1:
+                for i in range(1, len(root_points)):
+                    x1, y1, _ = root_points[i-1]
+                    x2, y2, t = root_points[i]
+                    if t == 'G0':
+                        label = 'Rapid' if not rapid_plotted else None
+                        ax_root.plot([x1, x2], [y1, y2], 'b:', linewidth=2, label=label)
+                        rapid_plotted = True
+                    elif t == 'G1':
+                        label = 'Cutting' if not cutting_plotted else None
+                        ax_root.plot([x1, x2], [y1, y2], 'r-', linewidth=2, label=label)
+                        cutting_plotted = True
             ax_root.set_title('Root Airfoil')
             ax_root.set_xlabel('Chord (mm)')
             ax_root.set_ylabel('Thickness (mm)')
             ax_root.set_aspect('equal', adjustable='box')
-            ax_root.legend()
+            ax_root.legend(loc='upper left', bbox_to_anchor=(1, 1))
         self.root_canvas.draw()
 
         # Update tip plot
         self.tip_figure.clear()
         if tip_points:
             ax_tip = self.tip_figure.add_subplot(111)
-            # Separate G0 and G1
-            g0_tip = [(x, y) for x, y, t in tip_points if t == 'G0']
-            g1_tip = [(x, y) for x, y, t in tip_points if t == 'G1']
             # Use fixed limits if available (during simulation), else calculate
             all_x = [x for x, y, t in tip_points]
             all_y = [y for x, y, t in tip_points]
@@ -319,15 +324,26 @@ class MainWindow(QMainWindow):
             padding_y = y_range * 0.10
             ax_tip.set_xlim(x_min - padding_x, x_max + padding_x)
             ax_tip.set_ylim(y_min - padding_y, y_max + padding_y)
-            if g0_tip:
-                ax_tip.plot(*zip(*g0_tip), 'b--', linewidth=2, label='Rapid')
-            if g1_tip:
-                ax_tip.plot(*zip(*g1_tip), 'r-', linewidth=2, label='Cutting')
+            # Plot lines between consecutive points based on the type of the move to the second point
+            rapid_plotted = False
+            cutting_plotted = False
+            if len(tip_points) > 1:
+                for i in range(1, len(tip_points)):
+                    x1, y1, _ = tip_points[i-1]
+                    x2, y2, t = tip_points[i]
+                    if t == 'G0':
+                        label = 'Rapid' if not rapid_plotted else None
+                        ax_tip.plot([x1, x2], [y1, y2], 'b:', linewidth=2, label=label)
+                        rapid_plotted = True
+                    elif t == 'G1':
+                        label = 'Cutting' if not cutting_plotted else None
+                        ax_tip.plot([x1, x2], [y1, y2], 'r-', linewidth=2, label=label)
+                        cutting_plotted = True
             ax_tip.set_title('Tip Airfoil')
             ax_tip.set_xlabel('Chord (mm)')
             ax_tip.set_ylabel('Thickness (mm)')
             ax_tip.set_aspect('equal', adjustable='box')
-            ax_tip.legend()
+            ax_tip.legend(loc='upper left', bbox_to_anchor=(1, 1))
         self.tip_canvas.draw()
 
     def _params(self):
