@@ -3,10 +3,11 @@ import sys
 import math
 import time
 from pathlib import Path
-from PySide6 import QtWidgets, QtCore
+from PySide6 import QtWidgets, QtCore, QtGui
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
-                                QHBoxLayout, QPushButton, QLabel, QLineEdit, QTextEdit, QFileDialog, QSplitter)
+                                QHBoxLayout, QPushButton, QLabel, QLineEdit, QTextEdit, QFileDialog, QSplitter, QGroupBox, QFormLayout, QStyle, QTabWidget)
 from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QIcon
 from matplotlib.backends.backend_qt5agg import FigureCanvasQTAgg
 import matplotlib.pyplot as plt
 from mpl_toolkits.mplot3d import Axes3D
@@ -17,8 +18,8 @@ from . import gcodegen
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("FoamCutter")
-        self.resize(800, 600)
+        self.setWindowTitle("Foam Cutter - Professional CNC Wing Generator")
+        self.setMinimumSize(1200, 800)
         central = QWidget()
         self.setCentralWidget(central)
         v = QVBoxLayout(central)
@@ -39,42 +40,92 @@ class MainWindow(QMainWindow):
         self.airfoil_params_layout = QHBoxLayout(self.airfoil_params_widget)
         v.addWidget(self.airfoil_params_widget)
 
-        # Common parameters
-        param_layout = QHBoxLayout()
-        param_layout.addWidget(QLabel("Feedrate:"))
+        # Action Buttons (back at top)
+        actions_group = QGroupBox("Actions")
+        actions_layout = QHBoxLayout(actions_group)
+        self.btn_select_dat = QPushButton("Select Airfoil .dat")
+        self.btn_select_dat.setIcon(self.style().standardIcon(QStyle.SP_FileIcon))
+        self.btn_select_dat.clicked.connect(self.on_select_dat)
+        actions_layout.addWidget(self.btn_select_dat)
+        self.btn_visualize = QPushButton("3D Visualize")
+        self.btn_visualize.setIcon(self.style().standardIcon(QStyle.SP_ComputerIcon))
+        self.btn_visualize.clicked.connect(self.on_visualize)
+        actions_layout.addWidget(self.btn_visualize)
+        self.btn_visualize_gcode = QPushButton("Visualize G-code")
+        self.btn_visualize_gcode.setIcon(self.style().standardIcon(QStyle.SP_ComputerIcon))
+        self.btn_visualize_gcode.clicked.connect(self.on_visualize_gcode)
+        actions_layout.addWidget(self.btn_visualize_gcode)
+        self.btn_save = QPushButton("Save NC")
+        self.btn_save.setIcon(self.style().standardIcon(QStyle.SP_DialogSaveButton))
+        self.btn_save.clicked.connect(self.on_save)
+        actions_layout.addWidget(self.btn_save)
+        self.btn_simulate = QPushButton("Simulate Cutting")
+        self.btn_simulate.setIcon(self.style().standardIcon(QStyle.SP_MediaPlay))
+        self.btn_simulate.setStyleSheet("QPushButton { background-color: green; color: white; } QPushButton:pressed { background-color: darkgreen; }")
+        self.btn_simulate.clicked.connect(self.on_simulate)
+        actions_layout.addWidget(self.btn_simulate)
+        v.addWidget(actions_group)
+
+        # Create Tab Widget for Parameters
+        tab_widget = QTabWidget()
+
+        # Cutting Parameters Tab
+        cutting_tab = QWidget()
+        cutting_layout = QVBoxLayout(cutting_tab)
+        cutting_group = QGroupBox("Cutting Parameters")
+        cutting_hbox = QHBoxLayout(cutting_group)
+        # Left column
+        left_form = QFormLayout()
         self.feed_input = QLineEdit("200")
-        param_layout.addWidget(self.feed_input)
-        param_layout.addWidget(QLabel("Cut depth:"))
+        left_form.addRow("Feedrate (mm/min):", self.feed_input)
         self.depth_input = QLineEdit("5")
-        param_layout.addWidget(self.depth_input)
-        param_layout.addWidget(QLabel("Clearance:"))
+        left_form.addRow("Cut Depth (mm):", self.depth_input)
+        cutting_hbox.addLayout(left_form)
+        # Right column
+        right_form = QFormLayout()
         self.clear_input = QLineEdit("5")
-        param_layout.addWidget(self.clear_input)
-        param_layout.addWidget(QLabel("Root Chord:"))
-        self.root_w_input = QLineEdit("200")
-        param_layout.addWidget(self.root_w_input)
-        param_layout.addWidget(QLabel("Root Thickness:"))
-        self.root_h_input = QLineEdit("20")
-        param_layout.addWidget(self.root_h_input)
-        param_layout.addWidget(QLabel("Tip Chord:"))
-        self.tip_w_input = QLineEdit("150")
-        param_layout.addWidget(self.tip_w_input)
-        param_layout.addWidget(QLabel("Tip Thickness:"))
-        self.tip_h_input = QLineEdit("15")
-        param_layout.addWidget(self.tip_h_input)
-        param_layout.addWidget(QLabel("Length:"))
-        self.length_input = QLineEdit("100")
-        param_layout.addWidget(self.length_input)
-        param_layout.addWidget(QLabel("Wire Length:"))
+        right_form.addRow("Clearance (mm):", self.clear_input)
         self.wire_l_input = QLineEdit("15")
-        param_layout.addWidget(self.wire_l_input)
-        param_layout.addWidget(QLabel("Foam Thickness:"))
+        right_form.addRow("Wire Length (mm):", self.wire_l_input)
+        cutting_hbox.addLayout(right_form)
+        cutting_layout.addWidget(cutting_group)
+        tab_widget.addTab(cutting_tab, "Cutting Parameters")
+
+        # Wing Dimensions Tab
+        dimensions_tab = QWidget()
+        dimensions_layout = QVBoxLayout(dimensions_tab)
+        dimensions_group = QGroupBox("Wing Dimensions")
+        dimensions_form = QFormLayout(dimensions_group)
+        # Root and Tip Chord side by side
+        chord_layout = QHBoxLayout()
+        chord_layout.addWidget(QLabel("Root:"))
+        self.root_w_input = QLineEdit("200")
+        chord_layout.addWidget(self.root_w_input)
+        chord_layout.addWidget(QLabel("Tip:"))
+        self.tip_w_input = QLineEdit("150")
+        chord_layout.addWidget(self.tip_w_input)
+        chord_layout.addStretch()
+        dimensions_form.addRow("Chord (mm):", chord_layout)
+        # Root and Tip Thickness side by side
+        thickness_layout = QHBoxLayout()
+        thickness_layout.addWidget(QLabel("Root:"))
+        self.root_h_input = QLineEdit("20")
+        thickness_layout.addWidget(self.root_h_input)
+        thickness_layout.addWidget(QLabel("Tip:"))
+        self.tip_h_input = QLineEdit("15")
+        thickness_layout.addWidget(self.tip_h_input)
+        thickness_layout.addStretch()
+        dimensions_form.addRow("Thickness (mm):", thickness_layout)
+        self.length_input = QLineEdit("100")
+        dimensions_form.addRow("Span Length (mm):", self.length_input)
         self.foam_thickness_input = QLineEdit("25")
-        param_layout.addWidget(self.foam_thickness_input)
-        param_layout.addWidget(QLabel("Num Points:"))
+        dimensions_form.addRow("Foam Thickness (mm):", self.foam_thickness_input)
         self.num_points_input = QLineEdit("100")
-        param_layout.addWidget(self.num_points_input)
-        v.addLayout(param_layout)
+        dimensions_form.addRow("Number of Points:", self.num_points_input)
+        dimensions_layout.addWidget(dimensions_group)
+        tab_widget.addTab(dimensions_tab, "Wing Dimensions")
+
+        v.addWidget(tab_widget)
 
         # Connect parameter inputs to auto-generate
         self.feed_input.textChanged.connect(self.on_airfoil)
@@ -88,26 +139,6 @@ class MainWindow(QMainWindow):
         self.wire_l_input.textChanged.connect(self.on_airfoil)
         self.foam_thickness_input.textChanged.connect(self.on_airfoil)
         self.num_points_input.textChanged.connect(self.on_airfoil)
-
-        # shape controls
-        shape_layout = QHBoxLayout()
-        btn_select_dat = QPushButton("Select Airfoil .dat")
-        btn_select_dat.clicked.connect(self.on_select_dat)
-        shape_layout.addWidget(btn_select_dat)
-        btn_visualize = QPushButton("Visualize")
-        btn_visualize.clicked.connect(self.on_visualize)
-        shape_layout.addWidget(btn_visualize)
-        btn_visualize_gcode = QPushButton("Visualize G-code")
-        btn_visualize_gcode.clicked.connect(self.on_visualize_gcode)
-        shape_layout.addWidget(btn_visualize_gcode)
-        btn_save = QPushButton("Save NC")
-        btn_save.clicked.connect(self.on_save)
-        shape_layout.addWidget(btn_save)
-        self.btn_simulate = QPushButton("Simulate Cutting")
-        self.btn_simulate.setStyleSheet("background-color: green; color: white;")
-        self.btn_simulate.clicked.connect(self.on_simulate)
-        shape_layout.addWidget(self.btn_simulate)
-        v.addLayout(shape_layout)
 
         # NACA and file inputs (initially hidden)
         self.naca_input = QLineEdit("2412")
@@ -371,8 +402,8 @@ class MainWindow(QMainWindow):
         
         # Generate G-code for tapered airfoil wing
         g = gcodegen.tapered_airfoil(root_chord, root_thickness, tip_chord, tip_thickness, length, foam_thickness,
-                                     feedrate=feed, cut_depth=depth, clearance=clear, wire_length=wire_l,
-                                     dat_path=dat_path, naca_code=naca_code, num_points=num_points)
+                                      feedrate=feed, cut_depth=depth, clearance=clear, wire_length=wire_l,
+                                      dat_path=dat_path, naca_code=naca_code, num_points=num_points)
         self.gcode_view.setPlainText(g)
         # display calculations
         calc_text = f"Root Chord: {root_chord}, Thickness: {root_thickness}\n" \
@@ -382,52 +413,6 @@ class MainWindow(QMainWindow):
         self.calc_view.setText(calc_text)
         # Update airfoil views
         self.update_airfoil_views()
-
-    def _generate_tapered_rect(self, feed, depth, clear, root_w, root_h, tip_w, tip_h, length, wire_l):
-        """Generate G-code for a tapered rectangle (wing-like shape)."""
-        # Calculate extra sizes for wire compensation
-        extra_root_w = max(0, (root_w - wire_l) / 2)
-        extra_root_h = max(0, (root_h - wire_l) / 2)
-        extra_tip_w = max(0, (tip_w - wire_l) / 2)
-        extra_tip_h = max(0, (tip_h - wire_l) / 2)
-
-        # Actual dimensions
-        actual_root_w = root_w + 2 * extra_root_w
-        actual_root_h = root_h + 2 * extra_root_h
-        actual_tip_w = tip_w + 2 * extra_tip_w
-        actual_tip_h = tip_h + 2 * extra_tip_h
-
-        # Generate points for the tapered shape (wing outline)
-        points = []
-        y_root = -length / 2
-        y_tip = length / 2
-
-        # Start at root top-left, go to tip top-left
-        points.append((-actual_root_w / 2, y_root + actual_root_h / 2))
-        points.append((-actual_tip_w / 2, y_tip + actual_tip_h / 2))
-
-        # Tip top-right
-        points.append((actual_tip_w / 2, y_tip + actual_tip_h / 2))
-
-        # Tip bottom-right
-        points.append((actual_tip_w / 2, y_tip - actual_tip_h / 2))
-
-        # Tip bottom-left
-        points.append((-actual_tip_w / 2, y_tip - actual_tip_h / 2))
-
-        # Back to root bottom-left
-        points.append((-actual_root_w / 2, y_root - actual_root_h / 2))
-
-        # Root bottom-right
-        points.append((actual_root_w / 2, y_root - actual_root_h / 2))
-
-        # Root top-right
-        points.append((actual_root_w / 2, y_root + actual_root_h / 2))
-
-        # Close
-        points.append((-actual_root_w / 2, y_root + actual_root_h / 2))
-
-        return gcodegen.polyline(points, feedrate=feed, cut_depth=depth, clearance=clear, closed=True)
 
 
     def on_save(self):
@@ -500,19 +485,10 @@ class MainWindow(QMainWindow):
 
     def on_visualize_gcode(self):
         feed, depth, clear, root_chord, root_thickness, tip_chord, tip_thickness, length, wire_l, foam_thickness, num_points = self._params()
-        # Generate G-code
-        airfoil_type = self.airfoil_type.currentText()
-        naca_code = None
-        dat_path = None
-
-        if airfoil_type == "NACA":
-            naca_code = self.naca_input.text().strip()
-        elif airfoil_type == "File-based":
-            dat_path = self.file_input.text().strip() or self.selected_dat
-
-        g = gcodegen.tapered_airfoil(root_chord, root_thickness, tip_chord, tip_thickness, length, foam_thickness,
-                                     feedrate=feed, cut_depth=depth, clearance=clear, wire_length=wire_l,
-                                     dat_path=dat_path, naca_code=naca_code, num_points=num_points)
+        # Use the G-code from the text edit widget
+        g = self.gcode_view.toPlainText().strip()
+        if not g:
+            return
         # Parse points
         points = gcodegen.parse_gcode_path(g)
         # Extract root and tip coordinates
@@ -580,7 +556,7 @@ class MainWindow(QMainWindow):
         self.update_airfoil_views_with_points([])
 
         # Simulation parameters
-        scale = 1.0  # real-time scale
+        scale = 10.0  # real-time scale
         current_pos = {'x': 0.0, 'y': 0.0, 'z': 0.0, 'a': 0.0}
         sim_time = 0.0
         log_entries = []
@@ -673,6 +649,53 @@ class MainWindow(QMainWindow):
 
 def main():
     app = QApplication(sys.argv)
+    app.setStyle("Fusion")
+
+    # Professional styling
+    qss = """
+    QGroupBox {
+        font-size: 12px;
+        font-weight: bold;
+        border: 1px solid #c0c0c0;
+        border-radius: 5px;
+        margin-top: 0.5em;
+        padding-top: 0.5em;
+    }
+    QGroupBox::title {
+        subcontrol-origin: margin;
+        left: 10px;
+        padding: 0 5px 0 5px;
+        color: #333;
+    }
+    QLineEdit {
+        padding: 2px;
+        border: 1px solid #c0c0c0;
+        border-radius: 3px;
+    }
+    QPushButton {
+        padding: 5px 10px;
+        border: 1px solid #c0c0c0;
+        border-radius: 3px;
+        background-color: #f0f0f0;
+    }
+    QPushButton:hover {
+        background-color: #e0e0e0;
+    }
+    QPushButton:pressed {
+        background-color: #d0d0d0;
+    }
+    QTextEdit {
+        border: 1px solid #c0c0c0;
+        border-radius: 3px;
+    }
+    QComboBox {
+        border: 1px solid #c0c0c0;
+        border-radius: 3px;
+        padding: 2px;
+    }
+    """
+    app.setStyleSheet(qss)
+
     w = MainWindow()
     w.showMaximized()
     sys.exit(app.exec())

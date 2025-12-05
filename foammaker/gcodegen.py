@@ -23,15 +23,20 @@ def load_airfoil_from_dat(path: str) -> tuple[List[Tuple[float, float]], List[Tu
             x = float(parts[0])
             y = float(parts[1])
             coords.append((x, y))
-    # Assume first half is upper (from TE to LE), second half lower (from LE to TE)
-    mid = len(coords) // 2
-    upper = coords[:mid]
-    lower = coords[mid:]
+    # Split at second leading edge (x ≈ 0) to handle uneven upper/lower point counts
+    plit_idx = None
+    for i in range(1, len(coords)):
+        if coords[i][0] < coords[i-1][0]:
+            split_idx = i
+            break
+    if split_idx is None:
+        split_idx = len(coords) // 2
+    upper = coords[:split_idx]
+    lower = coords[split_idx:]
     return upper, lower
 
 # Load Clark-Y airfoil
 CLARK_Y_UPPER, CLARK_Y_LOWER = load_airfoil_from_dat("clark_y.dat")
-
 
 def get_airfoil_points(chord: float, thickness: float, upper: List[Tuple[float, float]] = None, lower: List[Tuple[float, float]] = None, is_naca: bool = False) -> List[Point]:
     """Generate airfoil points scaled to given chord and thickness.
@@ -44,25 +49,22 @@ def get_airfoil_points(chord: float, thickness: float, upper: List[Tuple[float, 
     max_t = max(abs(yu - yl) for (xu, yu), (xl, yl) in zip(upper, lower))
     scale_t = thickness / max_t if max_t > 0 else 1.0
     points = []
-    # Upper surface from LE to TE
+    # Upper surface from TE to LE
     for x, y in reversed(upper):
         points.append((x * chord, y * scale_t))
     # Lower surface from LE to TE (skip duplicate LE)
     for x, y in lower[1:]:
         points.append((x * chord, y * scale_t))
-    if not is_naca:
-        # For dat files, shift to make y range from 0 to thickness
-        min_y = min(y for _, y in points)
-        max_y = max(y for _, y in points)
-        max_thickness = max_y - min_y
-        if max_thickness > 0:
-            points = [(x, (y - min_y) * thickness / max_thickness) for x, y in points]
+    # Shift all airfoil profiles to make y range from 0 to thickness
+    min_y = min(y for _, y in points)
+    max_y = max(y for _, y in points)
+    max_thickness = max_y - min_y
+    if max_thickness > 0:
+        points = [(x, (y - min_y) * thickness / max_thickness) for x, y in points]
+    # Flip horizontally to start cutting at zero
+    points = [(chord - x, y) for x, y in points]
     return points
-
-
-def get_clark_y_points(chord: float, thickness: float) -> List[Point]:
-    """Generate Clark-Y airfoil points scaled to given chord and thickness."""
-    return get_airfoil_points(chord, thickness)
+ 
 
 def get_naca_airfoil(code: str, num_points: int = 100) -> Tuple[List[Point], List[Point]]:
     """Generate upper (LE->TE) and lower (LE->TE) coordinates for NACA 4-digit airfoil."""
@@ -183,39 +185,6 @@ def circle(cx: float, cy: float, r: float, segments: int = 36, feedrate: float =
     return "\n".join(lines) + "\n"
 
 
-def airfoil(chord: float, thickness: float, span: float = 0.0, feedrate: float = 800.0, cut_depth: float = 5.0, clearance: float = 60.0, wire_length: float = 60.0, dat_path: str = None, naca_code: str = None, num_points: int = 100, include_header: bool = True) -> str:
-    """Generate G-code for airfoil contour. Uses naca_code (4-digit) if provided, else dat_path, else Clark-Y."""
-    if naca_code:
-        upper, lower = get_naca_airfoil(naca_code, num_points=num_points)
-        points = get_airfoil_points(chord, thickness, upper, lower, is_naca=True)
-    elif dat_path:
-        upper, lower = load_airfoil_from_dat(dat_path)
-        points = get_airfoil_points(chord, thickness, upper, lower, is_naca=False)
-    else:
-        points = get_clark_y_points(chord, thickness)
-    lines = []
-    if include_header:
-        lines += header(feedrate=feedrate, clearance=clearance)
-    lines.append(f"(Airfoil: chord={chord:.1f} thickness={thickness:.1f} span={span:.1f})")
-    # Move to home top
-    lines.append(_format_move(y=span, z=clearance, a=0))
-    # Move to start at top (TE upper? adjust based on sample)
-    x0, y0 = points[0]
-    lines.append(_format_move(x=x0, y=span, z=clearance, a=x0))
-    lines.append(_format_move(y=span, z=clearance-wire_length, a=x0))
-    # Plunge to first cut point
-    lines.append(_format_move(y=y0, z=y0, a=x0, f=feedrate))
-    # Cut contour
-    for x, y in points[1:]:
-        lines.append(_format_move(x=x, y=y, z=y, a=x, f=feedrate))
-    # Return to top
-    lines.append(_format_move(y=span, z=clearance-wire_length, a=x0, f=feedrate))
-    lines.append(_format_move(y=span, z=clearance, a=x0))
-    if include_header:
-        lines += footer()
-    return "\n".join(lines) + "\n"
-
-
 def tapered_airfoil(root_chord: float, root_thickness: float, tip_chord: float, tip_thickness: float, length: float, foam_thickness: float, feedrate: float = 800.0, cut_depth: float = 5.0, clearance: float = 60.0, wire_length: float = 60.0, dat_path: str = None, naca_code: str = None, num_points: int = 100) -> str:
     """Generate G-code for tapered airfoil wing by cutting the wing outline."""
     lines = header(feedrate=feedrate, clearance=clearance)
@@ -235,7 +204,7 @@ def tapered_airfoil(root_chord: float, root_thickness: float, tip_chord: float, 
     # Get root and tip points
     root_points = get_airfoil_points(root_chord, root_thickness, upper, lower, is_naca)
     tip_points = get_airfoil_points(tip_chord, tip_thickness, upper, lower, is_naca)
-    shift_x = root_chord - tip_chord  # Align trailing edges
+    shift_x = 0  # Align trailing edges after flip
     tip_points = [(x + shift_x, z) for x, z in tip_points]
 
     # Foam block thickness is passed as parameter
@@ -252,7 +221,7 @@ def tapered_airfoil(root_chord: float, root_thickness: float, tip_chord: float, 
 
     # Descend to the start of the cut
     lines.append(_format_move(x=a0, y=z0_tip, z=clearance, a=a0))
-    lines.append(_format_move(x=a0, y=z0_tip, z=z0_tip, a=a0, f=feedrate))
+    lines.append(_format_move(x=x0, y=z0, z=z0_tip, a=a0))
 
     # Cut contour
     for i, (x, z) in enumerate(root_points[1:], 1):
@@ -261,6 +230,9 @@ def tapered_airfoil(root_chord: float, root_thickness: float, tip_chord: float, 
 
     # Retract
     lines.append(_format_move(z=clearance, a=a0))
+
+    #Close the loop back to starting TE point (tiny vertical cut at TE)
+    lines.append(_format_move(x=x0, y=z0, z=z0_tip, a=a0, f=feedrate))
 
     lines += footer()
     return "\n".join(lines) + "\n"
