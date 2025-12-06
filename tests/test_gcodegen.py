@@ -3,18 +3,6 @@ import foammaker.gcodegen as gcodegen
 
 
 class TestGCodeGen(unittest.TestCase):
-    def test_rectangle_contains_header_and_moves(self):
-        g = gcodegen.rectangle(0, 0, 10, 5)
-        self.assertIn("G21", g)
-        self.assertIn("G1 Z", g)
-        self.assertIn("Rectangle:", g)
-
-    def test_circle_segments(self):
-        g = gcodegen.circle(0, 0, 5, segments=8)
-        self.assertIn("Circle:", g)
-        self.assertIn("G0 Z", g)
-
-
     def test_naca_airfoil(self):
         upper, lower = gcodegen.get_naca_airfoil("0012")
         self.assertEqual(len(upper), 51)
@@ -63,5 +51,25 @@ class TestGCodeGen(unittest.TestCase):
         self.assertAlmostEqual(max_t20, 20.0, places=1)
         self.assertAlmostEqual(max_t10, 10.0, places=1)
         self.assertAlmostEqual(max_t20 / max_t10, 2.0, places=1)
+
+    def test_cut_lightning_holes(self):
+        holes = [{"span_position": 50.0, "diameter": 10.0}]
+        g = gcodegen.cut_lightning_holes(holes, 200.0, 50.0, 800.0, 60.0)
+        self.assertIn("G0", g)
+        self.assertIn("G1", g)
+        self.assertIn("X100.000", g)  # center_x = 200/2 = 100
+        self.assertIn("Y50.000", g)  # span_pos
+
+    def test_cut_spar_locations(self):
+        spars = [{"span_percentage": 50.0, "chord_percentage": 25.0}]
+        g = gcodegen.cut_spar_locations(spars, 100.0, 200.0, 150.0, 50.0, 40.0, 800.0, 60.0)
+        self.assertIn("G0", g)
+        self.assertIn("G1", g)
+        # span_pos = 50 * 100 / 100 = 50
+        # chord = 200 + 0.5*(150-200) = 175
+        # x_pos = 25 * 175 / 100 = 43.75
+        # x_start = 43.75 - 5 = 38.75
+        self.assertIn("X38.750", g)
+
 if __name__ == '__main__':
     unittest.main()

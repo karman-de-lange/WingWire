@@ -144,7 +144,7 @@ def _format_move(x: float = None, y: float = None, z: float = None, a: float = N
 
 
 
-def tapered_airfoil(root_chord: float, root_thickness: float, tip_chord: float, tip_thickness: float, length: float, foam_height: float, feedrate: float = 800.0, clearance: float = 60.0, wire_length: float = 60.0, dat_path: str = None, naca_code: str = None, num_points: int = 100) -> str:
+def tapered_airfoil(root_chord: float, root_thickness: float, tip_chord: float, tip_thickness: float, length: float, foam_height: float, feedrate: float = 800.0, clearance: float = 60.0, wire_length: float = 60.0, dat_path: str = None, naca_code: str = None, num_points: int = 100, offset_x: float = 0.0, offset_y: float = 0.0, offset_z: float = 0.0, offset_a: float = 0.0) -> str:
     """Generate G-code for tapered airfoil wing by cutting the wing outline."""
     lines = header(feedrate=feedrate, clearance=clearance)
     lines.append(f"(Tapered Airfoil: root_chord={root_chord:.1f} root_thickness={root_thickness:.1f} tip_chord={tip_chord:.1f} tip_thickness={tip_thickness:.1f} span={length:.1f})")
@@ -165,6 +165,10 @@ def tapered_airfoil(root_chord: float, root_thickness: float, tip_chord: float, 
     tip_points = get_airfoil_points(tip_chord, tip_thickness, upper, lower, is_naca)
     shift_x = 0  # Align trailing edges after flip
     tip_points = [(x + shift_x, z) for x, z in tip_points]
+
+    # Apply repositioning offsets
+    root_points = [(x + offset_x, y + offset_y) for x, y in root_points]
+    tip_points = [(a + offset_a, z + offset_z) for a, z in tip_points]
 
     # Foam block thickness is passed as parameter
 

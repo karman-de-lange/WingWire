@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from PySide6 import QtWidgets, QtCore, QtGui
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
-                                 QHBoxLayout, QPushButton, QLabel, QLineEdit, QTextEdit, QFileDialog, QSplitter, QGroupBox, QFormLayout, QStyle, QTabWidget, QInputDialog, QScrollArea)
+                                  QHBoxLayout, QPushButton, QLabel, QLineEdit, QTextEdit, QFileDialog, QSplitter, QGroupBox, QFormLayout, QStyle, QTabWidget, QInputDialog, QScrollArea, QMessageBox)
 from PySide6.QtGui import QAction
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QIcon, QPainter, QPixmap, QFont
@@ -90,6 +90,8 @@ class MainWindow(QMainWindow):
         right_form.addRow("Clearance (mm):", self.clear_input)
         self.wire_l_input = QLineEdit("15")
         right_form.addRow("Wire Length (mm):", self.wire_l_input)
+        self.num_points_input = QLineEdit("100")
+        right_form.addRow("Number of Points:", self.num_points_input)
         cutting_hbox.addLayout(right_form)
         cutting_layout.addWidget(cutting_group)
         tab_widget.addTab(cutting_tab, "Cutting Parameters")
@@ -121,9 +123,8 @@ class MainWindow(QMainWindow):
         dimensions_form.addRow("Thickness Change (%):", thickness_layout)
         self.length_input = QLineEdit("100")
         dimensions_form.addRow("Span Length (mm):", self.length_input)
-        self.num_points_input = QLineEdit("100")
-        dimensions_form.addRow("Number of Points:", self.num_points_input)
         dimensions_layout.addWidget(dimensions_group)
+
         tab_widget.addTab(dimensions_tab, "Wing Dimensions")
 
         # Foam Block Tab
@@ -139,7 +140,35 @@ class MainWindow(QMainWindow):
         foam_form.addRow("Foam Block Depth (mm):", self.foam_depth_input)
         foam_layout.addWidget(foam_group)
         tab_widget.addTab(foam_tab, "Foam Block")
-
+        
+        # Reposition Offsets Tab
+        offsets_tab = QWidget()
+        offsets_layout = QVBoxLayout(offsets_tab)
+        # Repositioning Offsets
+        offsets_group = QGroupBox("Repositioning Offsets")
+        offsets_group_layout = QVBoxLayout(offsets_group)
+        # First row: Root Offsets (X/Y)
+        root_row = QHBoxLayout()
+        root_label = QLabel("Root Offsets (X/Y):")
+        root_row.addWidget(root_label)
+        self.offset_x_input = QLineEdit("0")
+        root_row.addWidget(self.offset_x_input)
+        self.offset_y_input = QLineEdit("0")
+        root_row.addWidget(self.offset_y_input)
+        root_row.addStretch()
+        offsets_group_layout.addLayout(root_row)
+        # Second row: Tip Offsets (Z/A)
+        tip_row = QHBoxLayout()
+        tip_label = QLabel("Tip Offsets (Z/A):")
+        tip_row.addWidget(tip_label)
+        self.offset_z_input = QLineEdit("0")
+        tip_row.addWidget(self.offset_z_input)
+        self.offset_a_input = QLineEdit("0")
+        tip_row.addWidget(self.offset_a_input)
+        tip_row.addStretch()
+        offsets_group_layout.addLayout(tip_row)
+        offsets_layout.addWidget(offsets_group)
+        
         # Status Tab
         status_tab = QWidget()
         status_layout = QVBoxLayout(status_tab)
@@ -150,6 +179,9 @@ class MainWindow(QMainWindow):
         scroll_area.setWidgetResizable(True)
         status_layout.addWidget(scroll_area)
         tab_widget.addTab(status_tab, "Status")
+        
+        tab_widget.addTab(offsets_tab, "Reposition Offsets")
+        
 
         # Place tabs in the layout
         v.addWidget(tab_widget)
@@ -167,6 +199,10 @@ class MainWindow(QMainWindow):
         self.foam_height_input.textChanged.connect(self.debounce_on_airfoil)
         self.foam_depth_input.textChanged.connect(self.debounce_on_airfoil)
         self.num_points_input.textChanged.connect(self.debounce_on_airfoil)
+        self.offset_x_input.textChanged.connect(self.debounce_on_airfoil)
+        self.offset_y_input.textChanged.connect(self.debounce_on_airfoil)
+        self.offset_z_input.textChanged.connect(self.debounce_on_airfoil)
+        self.offset_a_input.textChanged.connect(self.debounce_on_airfoil)
 
 
         # gcode view
@@ -541,7 +577,23 @@ class MainWindow(QMainWindow):
             num_points = int(self.num_points_input.text())
         except Exception:
             num_points = 100
-        return feed, clearance, root_w, root_h_percent, tip_w, tip_h_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points
+        try:
+            offset_x = float(self.offset_x_input.text())
+        except Exception:
+            offset_x = 0.0
+        try:
+            offset_y = float(self.offset_y_input.text())
+        except Exception:
+            offset_y = 0.0
+        try:
+            offset_z = float(self.offset_z_input.text())
+        except Exception:
+            offset_z = 0.0
+        try:
+            offset_a = float(self.offset_a_input.text())
+        except Exception:
+            offset_a = 0.0
+        return feed, clearance, root_w, root_h_percent, tip_w, tip_h_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a
 
     def on_select_dat(self):
         p, _ = QFileDialog.getOpenFileName(self, "Select Airfoil .dat File", str(Path.cwd()), "DAT files (*.dat);;All files (*)")
@@ -554,7 +606,7 @@ class MainWindow(QMainWindow):
             self.on_airfoil()
 
     def on_airfoil(self):
-        feed, clear, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points = self._params()
+        feed, clear, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a = self._params()
         # Clear previous G-code
         self.gcode_view.clear()
 
@@ -586,7 +638,8 @@ class MainWindow(QMainWindow):
         # Generate G-code for tapered airfoil wing
         g = gcodegen.tapered_airfoil(root_chord, desired_root_thickness, tip_chord, desired_tip_thickness, length, foam_thickness,
                                         feedrate=feed, clearance=clear, wire_length=wire_l,
-                                        dat_path=dat_path, naca_code=naca_code, num_points=num_points)
+                                        dat_path=dat_path, naca_code=naca_code, num_points=num_points,
+                                        offset_x=offset_x, offset_y=offset_y, offset_z=offset_z, offset_a=offset_a)
         # Temporarily disconnect to avoid triggering update_airfoil_views on setPlainText
         self.gcode_view.textChanged.disconnect(self.update_airfoil_views)
         self.gcode_view.setPlainText(g)
@@ -624,7 +677,7 @@ class MainWindow(QMainWindow):
             self.status_label.setText(f"G-code saved to {Path(p).name}")
 
     def on_visualize(self):
-        feed, clear, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points = self._params()
+        feed, clear, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a = self._params()
         # Get points for root and tip airfoils
         airfoil_type = self.airfoil_type.currentText()
         naca_code = None
@@ -715,7 +768,7 @@ class MainWindow(QMainWindow):
         self.status_label.setText("3D wing visualization opened")
 
     def on_visualize_gcode(self):
-        feed, clear, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points = self._params()
+        feed, clear, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a = self._params()
         # Use the G-code from the text edit widget
         g = self.gcode_view.toPlainText().strip()
         if not g:
@@ -794,7 +847,7 @@ class MainWindow(QMainWindow):
             return
 
         # Start simulation
-        feed, clear, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points = self._params()
+        feed, clear, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a = self._params()
         gcode_text = self.gcode_view.toPlainText().strip()
         if not gcode_text:
             return
@@ -903,6 +956,10 @@ class MainWindow(QMainWindow):
                 "foam_width": self.foam_width_input.text(),
                 "foam_height": self.foam_height_input.text(),
                 "foam_depth": self.foam_depth_input.text(),
+                "offset_x": self.offset_x_input.text(),
+                "offset_y": self.offset_y_input.text(),
+                "offset_z": self.offset_z_input.text(),
+                "offset_a": self.offset_a_input.text(),
                 "current_project_path": self.current_project_path or ""
             }
             with open(self.settings_file, 'w') as f:
@@ -934,6 +991,10 @@ class MainWindow(QMainWindow):
             self.foam_width_input.setText(settings.get("foam_width", "300"))
             self.foam_height_input.setText(settings.get("foam_height", "50"))
             self.foam_depth_input.setText(settings.get("foam_depth", "200"))
+            self.offset_x_input.setText(settings.get("offset_x", "0"))
+            self.offset_y_input.setText(settings.get("offset_y", "0"))
+            self.offset_z_input.setText(settings.get("offset_z", "0"))
+            self.offset_a_input.setText(settings.get("offset_a", "0"))
             self.current_project_path = settings.get("current_project_path") or None
             # Update airfoil type to refresh UI
             self.on_airfoil_type_changed(self.airfoil_type.currentText())
@@ -943,6 +1004,47 @@ class MainWindow(QMainWindow):
             self.status_label.setText("Settings loaded")
         except Exception as e:
             self.status_label.setText(f"Error loading settings: {e}")
+
+    def load_settings_from_file(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Load Settings", str(Path.cwd()), "JSON files (*.json);;All files (*)")
+        if not path:
+            return
+        try:
+            with open(path, 'r') as f:
+                settings = json.load(f)
+            # Apply settings to UI
+            self.airfoil_type.setCurrentText(settings.get("airfoil_type", "File-based"))
+            self.naca_input.setText(settings.get("naca_code", "2412"))
+            self.selected_dat = settings.get("selected_dat", "k3.dat")
+            self.feed_input.setText(settings.get("feedrate", "200"))
+            self.clear_input.setText(settings.get("clearance", "5"))
+            self.wire_l_input.setText(settings.get("wire_length", "15"))
+            self.root_w_input.setText(settings.get("root_chord", "200"))
+            self.tip_w_input.setText(settings.get("tip_chord", "150"))
+            self.root_h_input.setText(settings.get("root_thickness_change", "0"))
+            self.tip_h_input.setText(settings.get("tip_thickness_change", "0"))
+            self.length_input.setText(settings.get("span_length", "100"))
+            self.num_points_input.setText(settings.get("num_points", "100"))
+            self.foam_width_input.setText(settings.get("foam_width", "300"))
+            self.foam_height_input.setText(settings.get("foam_height", "50"))
+            self.foam_depth_input.setText(settings.get("foam_depth", "200"))
+            self.offset_x_input.setText(settings.get("offset_x", "0"))
+            self.offset_y_input.setText(settings.get("offset_y", "0"))
+            self.offset_z_input.setText(settings.get("offset_z", "0"))
+            self.offset_a_input.setText(settings.get("offset_a", "0"))
+            self.current_project_path = settings.get("current_project_path") or None
+            # Update airfoil type to refresh UI
+            self.on_airfoil_type_changed(self.airfoil_type.currentText())
+            # Load current project if exists
+            if self.current_project_path:
+                self.load_project_from_path(self.current_project_path)
+            self.status_label.setText(f"Settings loaded from {Path(path).name}")
+        except FileNotFoundError:
+            QMessageBox.warning(self, "File Not Found", f"Settings file '{path}' not found.")
+        except json.JSONDecodeError as e:
+            QMessageBox.warning(self, "Invalid JSON", f"Failed to parse JSON from '{path}': {e}")
+        except Exception as e:
+            QMessageBox.warning(self, "Error", f"Error loading settings from '{path}': {e}")
 
     def save_project(self):
         """Save to current project or prompt for Save As"""
@@ -969,7 +1071,11 @@ class MainWindow(QMainWindow):
                 "num_points": self.num_points_input.text(),
                 "foam_width": self.foam_width_input.text(),
                 "foam_height": self.foam_height_input.text(),
-                "foam_depth": self.foam_depth_input.text()
+                "foam_depth": self.foam_depth_input.text(),
+                "offset_x": self.offset_x_input.text(),
+                "offset_y": self.offset_y_input.text(),
+                "offset_z": self.offset_z_input.text(),
+                "offset_a": self.offset_a_input.text()
             }
             with open(self.current_project_path, 'w') as f:
                 json.dump(settings, f, indent=2)
@@ -1037,6 +1143,10 @@ class MainWindow(QMainWindow):
             self.foam_width_input.setText(settings.get("foam_width", "300"))
             self.foam_height_input.setText(settings.get("foam_height", "50"))
             self.foam_depth_input.setText(settings.get("foam_depth", "200"))
+            self.offset_x_input.setText(settings.get("offset_x", "0"))
+            self.offset_y_input.setText(settings.get("offset_y", "0"))
+            self.offset_z_input.setText(settings.get("offset_z", "0"))
+            self.offset_a_input.setText(settings.get("offset_a", "0"))
             # Update airfoil type and regenerate
             self.on_airfoil_type_changed(self.airfoil_type.currentText())
             self.current_project_path = path

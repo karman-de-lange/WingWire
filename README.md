@@ -17,9 +17,9 @@ Common Parameters:
 ├── Feedrate (mm/min): 200
 ├── Clearance (mm): 5
 ├── Root Chord (mm): 200
-├── Root Thickness (mm): 20  ← FIXED: now generates correct thickness
+├── Root Thickness (%): 0
 ├── Tip Chord (mm): 150
-├── Tip Thickness (mm): 15
+├── Tip Thickness offset (%): 0
 ├── Length/Span (mm): 100
 ├── Wire Length (mm): 15
 └── Num Points: 100  ← Controls NACA resolution
