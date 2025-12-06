@@ -1,0 +1,17 @@
+{
+  "airfoil_type": "File-based",
+  "naca_code": "2412",
+  "selected_dat": "C:/Development/FoamCutter/clark_y.dat",
+  "feedrate": "200",
+  "clearance": "5",
+  "wire_length": "15",
+  "root_chord": "200",
+  "tip_chord": "200",
+  "root_thickness_change": "0",
+  "tip_thickness_change": "0",
+  "span_length": "100",
+  "num_points": "100",
+  "foam_width": "300",
+  "foam_height": "50",
+  "foam_depth": "200"
+}

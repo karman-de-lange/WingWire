@@ -1,5 +1,5 @@
 import unittest
-from foammaker import gcodegen
+import foammaker.gcodegen as gcodegen
 
 
 class TestGCodeGen(unittest.TestCase):

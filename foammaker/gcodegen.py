@@ -142,47 +142,6 @@ def _format_move(x: float = None, y: float = None, z: float = None, a: float = N
     return cmd + " ".join(parts) if parts else ""
 
 
-def rectangle(x: float, y: float, w: float, h: float, feedrate: float = 800.0, cut_depth: float = 5.0, clearance: float = 5.0) -> str:
-    """Generate G-code for a rectangular contour. Returns the G-code as a string."""
-    z_cut = -abs(cut_depth)
-    lines = header(feedrate=feedrate, clearance=clearance)
-    # Move to start
-    lines.append(f"(Rectangle: x={x} y={y} w={w} h={h})")
-    lines.append(f"G0 X{(x):.3f} Y{(y):.3f} A{(x):.3f}")
-    lines.append(_format_move(z=z_cut, a=x, f=feedrate))
-    # four corners
-    lines.append(_format_move(x=x + w, y=y, a=x + w, f=feedrate))
-    lines.append(_format_move(x=x + w, y=y + h, a=x + w, f=feedrate))
-    lines.append(_format_move(x=x, y=y + h, a=x, f=feedrate))
-    lines.append(_format_move(x=x, y=y, a=x, f=feedrate))
-    # retract
-    lines.append(f"G0 Z{clearance:.3f} A{(x):.3f}")
-    lines += footer()
-    return "\n".join(lines) + "\n"
-
-
-def circle(cx: float, cy: float, r: float, segments: int = 36, feedrate: float = 800.0, cut_depth: float = 5.0, clearance: float = 5.0) -> str:
-    """Approximate circle with straight segments (polygon)."""
-    if segments < 4:
-        segments = 4
-    import math
-    z_cut = -abs(cut_depth)
-    lines = header(feedrate=feedrate, clearance=clearance)
-    lines.append(f"(Circle: cx={cx} cy={cy} r={r} segments={segments})")
-    # Move to first point
-    angle0 = 0.0
-    x0 = cx + r * math.cos(angle0)
-    y0 = cy + r * math.sin(angle0)
-    lines.append(f"G0 X{x0:.3f} Y{y0:.3f} A{x0:.3f}")
-    lines.append(_format_move(z=z_cut, a=x0, f=feedrate))
-    for i in range(1, segments + 1):
-        angle = (i / segments) * (2.0 * math.pi)
-        xi = cx + r * math.cos(angle)
-        yi = cy + r * math.sin(angle)
-        lines.append(_format_move(x=xi, y=yi, a=xi, f=feedrate))
-    lines.append(f"G0 Z{clearance:.3f} A{x0:.3f}")
-    lines += footer()
-    return "\n".join(lines) + "\n"
 
 
 def tapered_airfoil(root_chord: float, root_thickness: float, tip_chord: float, tip_thickness: float, length: float, foam_height: float, feedrate: float = 800.0, clearance: float = 60.0, wire_length: float = 60.0, dat_path: str = None, naca_code: str = None, num_points: int = 100) -> str:
@@ -213,15 +172,14 @@ def tapered_airfoil(root_chord: float, root_thickness: float, tip_chord: float, 
     x0, z0 = root_points[0]
     a0, z0_tip = tip_points[0]
 
-    # First move upward and over the foam block
-    lines.append(_format_move(x=x0, y=z0, z=clearance + foam_height, a=a0))
+    # Go to zero first
+    lines.append("G0 X0.0000 Y0.0000 Z0.0000 A0.0000")
 
-    # Move to end of block (tip position)
-    lines.append(_format_move(x=a0, y=z0_tip, z=clearance + foam_height, a=a0))
+    # Move to start position at clearance
+    lines.append(_format_move(x=x0, y=z0, z=clearance, a=a0))
 
-    # Descend to the start of the cut
-    lines.append(_format_move(x=a0, y=z0_tip, z=clearance, a=a0))
-    lines.append(_format_move(x=x0, y=z0, z=z0_tip, a=a0))
+    # Plunge to cutting depth at start
+    lines.append(_format_move(x=x0, y=z0, z=z0_tip, a=a0, f=feedrate))
 
     # Cut contour
     for i, (x, z) in enumerate(root_points[1:], 1):
