@@ -1170,9 +1170,12 @@ class MainWindow(QMainWindow):
             self.simulate_action.setIcon(self.style().standardIcon(QStyle.SP_MediaPlay))
             return
         elapsed = (time.time() - self.sim_start_time) * self.sim_scale
+        updated = False
         while self.sim_index < len(self.sim_log) and self.sim_log[self.sim_index][0] <= elapsed:
             self.simulation_view.append(self.sim_log[self.sim_index][1])
             self.sim_index += 1
+            updated = True
+        if updated:
             self.update_airfoil_views_with_points(self.sim_points[:self.sim_index])
         if self.sim_index >= len(self.sim_log):
             self.sim_timer.stop()

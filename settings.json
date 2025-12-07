@@ -14,9 +14,9 @@
   "foam_width": "300",
   "foam_height": "50",
   "foam_depth": "200",
-  "offset_x": "10",
-  "offset_y": "10",
-  "offset_z": "10",
-  "offset_a": "10",
+  "offset_x": "0",
+  "offset_y": "0",
+  "offset_z": "0",
+  "offset_a": "0",
   "current_project_path": ""
 }
