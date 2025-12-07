@@ -1,0 +1,135 @@
+import unittest
+from unittest.mock import Mock, patch, MagicMock
+import foammaker.plotter as plotter
+
+
+class TestAirfoilPlotter(unittest.TestCase):
+    def setUp(self):
+        # Mock matplotlib figures and canvases
+        self.mock_root_figure = Mock()
+        self.mock_root_canvas = Mock()
+        self.mock_tip_figure = Mock()
+        self.mock_tip_canvas = Mock()
+        self.plotter = plotter.AirfoilPlotter(
+            self.mock_root_figure, self.mock_root_canvas,
+            self.mock_tip_figure, self.mock_tip_canvas,
+            200, 100, 50
+        )
+
+    def test_update_foam_dims(self):
+        self.plotter.update_foam_dims(250, 150, 75)
+        self.assertEqual(self.plotter.foam_width, 250)
+        self.assertEqual(self.plotter.foam_height, 150)
+        self.assertEqual(self.plotter.foam_depth, 75)
+
+    @patch('foammaker.plotter.plt.Rectangle')
+    def test_update_2d_airfoil_plots_empty_points(self, mock_rect):
+        self.plotter.update_2d_airfoil_plots([])
+        self.mock_root_figure.clear.assert_called_once()
+        self.mock_root_canvas.draw.assert_called_once()
+        self.mock_tip_figure.clear.assert_called_once()
+        self.mock_tip_canvas.draw.assert_called_once()
+
+    @patch('foammaker.plotter.plt.Rectangle')
+    def test_update_2d_airfoil_plots_with_points(self, mock_rect):
+        points = [
+            (0, 0, 0, 0, 'G0'),
+            (50, 10, 5, 25, 'G1'),
+            (100, 20, 10, 50, 'G0')
+        ]
+        mock_ax_root = Mock()
+        mock_ax_tip = Mock()
+        self.mock_root_figure.add_subplot.return_value = mock_ax_root
+        self.mock_tip_figure.add_subplot.return_value = mock_ax_tip
+        mock_rect.return_value = Mock()
+
+        self.plotter.update_2d_airfoil_plots(points)
+
+        self.mock_root_figure.clear.assert_called_once()
+        self.mock_tip_figure.clear.assert_called_once()
+        self.mock_root_canvas.draw.assert_called_once()
+        self.mock_tip_canvas.draw.assert_called_once()
+        mock_ax_root.set_xlim.assert_called()
+        mock_ax_root.set_ylim.assert_called()
+        mock_ax_tip.set_xlim.assert_called()
+        mock_ax_tip.set_ylim.assert_called()
+
+    @patch('foammaker.plotter.plt.Rectangle')
+    def test_update_2d_airfoil_plots_with_fixed_limits(self, mock_rect):
+        points = [(0, 0, 0, 0, 'G0'), (100, 20, 10, 50, 'G1')]
+        xlim_root = (0, 200)
+        ylim_root = (0, 100)
+        xlim_tip = (0, 150)
+        ylim_tip = (0, 80)
+
+        self.plotter.update_2d_airfoil_plots(points, xlim_root, ylim_root, xlim_tip, ylim_tip)
+
+        # Check that fixed limits are used
+        mock_ax_root = self.mock_root_figure.add_subplot.return_value
+        mock_ax_tip = self.mock_tip_figure.add_subplot.return_value
+        mock_ax_root.set_xlim.assert_called_with(xlim_root[0] - 20.0, xlim_root[1] + 20.0)  # with padding
+        mock_ax_root.set_ylim.assert_called_with(ylim_root[0] - 10.0, ylim_root[1] + 10.0)
+
+    @patch('foammaker.plotter.plt.figure')
+    @patch('foammaker.plotter.plt.show')
+    def test_plot_3d_wing_surface(self, mock_show, mock_figure):
+        mock_fig = Mock()
+        mock_ax = Mock()
+        mock_figure.return_value = mock_fig
+        mock_fig.add_subplot.return_value = mock_ax
+
+        root_points = [(0, 0), (50, 10), (100, 0)]
+        tip_points = [(0, 0), (40, 8), (80, 0)]
+        root_chord = 100
+        tip_chord = 80
+        length = 200
+        profile_name = "NACA0012"
+
+        self.plotter.plot_3d_wing_surface(root_points, tip_points, root_chord, tip_chord, length, profile_name)
+
+        mock_figure.assert_called_once_with(figsize=(10, 8))
+        mock_ax.plot_surface.assert_called_once()
+        mock_ax.set_xlabel.assert_called_with('Chord (mm)')
+        mock_ax.set_title.assert_called_with('NACA0012 Wing Surface with Foam Block')
+        mock_show.assert_called_once()
+
+    @patch('foammaker.plotter.plt.figure')
+    @patch('foammaker.plotter.plt.show')
+    def test_plot_3d_gcode_paths(self, mock_show, mock_figure):
+        mock_fig = Mock()
+        mock_ax = Mock()
+        mock_figure.return_value = mock_fig
+        mock_fig.add_subplot.return_value = mock_ax
+
+        points = [
+            (0, 0, 0, 0, 'G0'),
+            (50, 10, 5, 25, 'G1'),
+            (100, 20, 10, 50, 'G0')
+        ]
+        length = 200
+
+        self.plotter.plot_3d_gcode_paths(points, length)
+
+        mock_figure.assert_called_once_with(figsize=(10, 8))
+        mock_ax.plot.assert_called()  # Should plot root and tip paths
+        mock_ax.set_xlabel.assert_called_with('Chord (X mm)')
+        mock_show.assert_called_once()
+
+    def test_plot_3d_gcode_paths_empty_points(self):
+        # Should not crash with empty points
+        self.plotter.plot_3d_gcode_paths([], 200)
+        # No assertions needed, just ensure no exception
+
+    # Error conditions
+    def test_update_2d_airfoil_plots_invalid_points(self):
+        # Points with wrong structure
+        with self.assertRaises(ValueError):
+            self.plotter.update_2d_airfoil_plots([(1, 2)])  # Too few elements
+
+    def test_plot_3d_wing_surface_invalid_points(self):
+        with self.assertRaises(ValueError):
+            self.plotter.plot_3d_wing_surface([], [], 100, 80, 200, "Test")  # Empty points
+
+
+if __name__ == '__main__':
+    unittest.main()

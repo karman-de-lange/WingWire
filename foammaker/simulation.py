@@ -27,9 +27,12 @@ class SimulationManager:
     def start_simulation(self, gcode_text, scale, foam_width, foam_height):
         if self.state == 'running':
             return
-        moves = gcodegen.parse_gcode_moves(gcode_text)
+        try:
+            moves = gcodegen.parse_gcode_moves(gcode_text)
+        except Exception as e:
+            raise ValueError(f"Failed to parse G-code for simulation: {e}")
         if not moves:
-            return
+            raise ValueError("No valid G-code moves found for simulation")
 
         # Clear previous
         self.log_entries = []

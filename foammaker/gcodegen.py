@@ -11,30 +11,42 @@ def load_airfoil_from_dat(path: str) -> tuple[List[Tuple[float, float]], List[Tu
     """Load airfoil coordinates from a .dat file.
     Assumes format: first line name, then x y pairs.
     Splits into upper and lower surfaces assuming upper from TE to LE, lower from LE to TE."""
-    upper = []
-    lower = []
-    with open(path, 'r') as f:
-        lines = f.readlines()
-    # Skip first line (name) and second line (header)
-    data_lines = lines[2:]
-    coords = []
-    for line in data_lines:
-        parts = line.strip().split()
-        if len(parts) >= 2:
-            x = float(parts[0])
-            y = float(parts[1])
-            coords.append((x, y))
-    # Split at second leading edge (x ≈ 0) to handle uneven upper/lower point counts
-    plit_idx = None
-    for i in range(1, len(coords)):
-        if coords[i][0] < coords[i-1][0]:
-            split_idx = i
-            break
-    if split_idx is None:
-        split_idx = len(coords) // 2
-    upper = coords[:split_idx]
-    lower = coords[split_idx:]
-    return upper, lower
+    try:
+        upper = []
+        lower = []
+        with open(path, 'r') as f:
+            lines = f.readlines()
+        if len(lines) < 3:
+            raise ValueError(f"Invalid .dat file format: insufficient lines in {path}")
+        # Skip first line (name) and second line (header)
+        data_lines = lines[2:]
+        coords = []
+        for line_num, line in enumerate(data_lines, start=3):
+            parts = line.strip().split()
+            if len(parts) >= 2:
+                try:
+                    x = float(parts[0])
+                    y = float(parts[1])
+                    coords.append((x, y))
+                except ValueError:
+                    raise ValueError(f"Invalid coordinate data in {path} at line {line_num}: {line.strip()}")
+        if not coords:
+            raise ValueError(f"No valid coordinates found in {path}")
+        # Split at second leading edge (x ≈ 0) to handle uneven upper/lower point counts
+        split_idx = None
+        for i in range(1, len(coords)):
+            if coords[i][0] < coords[i-1][0]:
+                split_idx = i
+                break
+        if split_idx is None:
+            split_idx = len(coords) // 2
+        upper = coords[:split_idx]
+        lower = coords[split_idx:]
+        return upper, lower
+    except FileNotFoundError:
+        raise FileNotFoundError(f"Airfoil .dat file not found: {path}")
+    except Exception as e:
+        raise ValueError(f"Error loading airfoil from {path}: {e}")
 
 # Load Clark-Y airfoil
 CLARK_Y_UPPER, CLARK_Y_LOWER = load_airfoil_from_dat(config.CLARK_Y_DAT)

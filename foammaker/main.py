@@ -448,14 +448,20 @@ class MainWindow(QMainWindow):
     def _params(self):
         try:
             feed = float(self.feed_input.text())
+            if feed <= 0:
+                raise ValueError("Feedrate must be positive")
         except Exception:
             feed = config.FALLBACK_FEED
         try:
             clearance = float(self.clear_input.text())
+            if clearance <= 0:
+                raise ValueError("Clearance must be positive")
         except Exception:
             clearance = config.FALLBACK_CLEARANCE
         try:
             root_w = float(self.root_w_input.text())
+            if root_w <= 0:
+                raise ValueError("Root chord must be positive")
         except Exception:
             root_w = config.FALLBACK_ROOT_CHORD
         try:
@@ -464,6 +470,8 @@ class MainWindow(QMainWindow):
             root_h_percent = config.FALLBACK_ROOT_THICKNESS_CHANGE
         try:
             tip_w = float(self.tip_w_input.text())
+            if tip_w <= 0:
+                raise ValueError("Tip chord must be positive")
         except Exception:
             tip_w = config.FALLBACK_TIP_CHORD
         try:
@@ -473,27 +481,39 @@ class MainWindow(QMainWindow):
         # Thickness percentages are returned as is
         try:
             length = float(self.length_input.text())
+            if length <= 0:
+                raise ValueError("Span length must be positive")
         except Exception:
             length = config.FALLBACK_SPAN_LENGTH
         try:
             wire_l = float(self.wire_l_input.text())
+            if wire_l <= 0:
+                raise ValueError("Wire length must be positive")
         except Exception:
             wire_l = config.FALLBACK_WIRE_LENGTH
         try:
             foam_width = float(self.foam_width_input.text())
+            if foam_width <= 0:
+                raise ValueError("Foam width must be positive")
         except Exception:
             foam_width = config.FALLBACK_FOAM_WIDTH
         try:
             foam_height = float(self.foam_height_input.text())
+            if foam_height <= 0:
+                raise ValueError("Foam height must be positive")
         except Exception:
             foam_height = config.FALLBACK_FOAM_HEIGHT
         foam_thickness = foam_height
         try:
             foam_depth = float(self.foam_depth_input.text())
+            if foam_depth <= 0:
+                raise ValueError("Foam depth must be positive")
         except Exception:
             foam_depth = config.FALLBACK_FOAM_DEPTH
         try:
             num_points = int(self.num_points_input.text())
+            if num_points <= 0:
+                raise ValueError("Number of points must be positive")
         except Exception:
             num_points = config.FALLBACK_NUM_POINTS
         try:
@@ -525,12 +545,15 @@ class MainWindow(QMainWindow):
             self.on_airfoil()
 
     def generate_gcode(self, feed, clear, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, airfoil_type, naca_code, dat_path):
-        if naca_code:
-            upper, lower = gcodegen.get_naca_airfoil(naca_code, num_points=num_points)
-        elif dat_path:
-            upper, lower = gcodegen.load_airfoil_from_dat(dat_path)
-        else:
-            upper, lower = gcodegen.load_airfoil_from_dat(config.DEFAULT_DAT_FILE)
+        try:
+            if naca_code:
+                upper, lower = gcodegen.get_naca_airfoil(naca_code, num_points=num_points)
+            elif dat_path:
+                upper, lower = gcodegen.load_airfoil_from_dat(dat_path)
+            else:
+                upper, lower = gcodegen.load_airfoil_from_dat(config.DEFAULT_DAT_FILE)
+        except Exception as e:
+            raise ValueError(f"Failed to load airfoil data: {e}")
 
         # Calculate original thickness
         original_max_t = max(abs(yu - yl) for (xu, yu), (xl, yl) in zip(upper, lower))
@@ -603,55 +626,69 @@ class MainWindow(QMainWindow):
             return
         p, _ = QFileDialog.getSaveFileName(self, "Save NC", str(Path.cwd() / "output.nc"), "NC files (*.nc);;Text files (*.txt)")
         if p:
-            with open(p, "w", encoding="utf-8") as f:
-                f.write(text)
-            self.status_label.setText(f"G-code saved to {Path(p).name}")
+            try:
+                with open(p, "w", encoding="utf-8") as f:
+                    f.write(text)
+                self.status_label.setText(f"G-code saved to {Path(p).name}")
+            except Exception as e:
+                QMessageBox.critical(self, "Save Error", f"Failed to save G-code to {p}: {e}")
 
     def on_visualize(self):
-        feed, clear, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a = self._params()
-        # Get points for root and tip airfoils
-        airfoil_type = self.airfoil_type.currentText()
-        naca_code = None
-        dat_path = None
+        try:
+            feed, clear, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a = self._params()
+            # Get points for root and tip airfoils
+            airfoil_type = self.airfoil_type.currentText()
+            naca_code = None
+            dat_path = None
 
-        if airfoil_type == "NACA":
-            naca_code = self.naca_input.text().strip()
-        elif airfoil_type == "File-based":
-            dat_path = self.file_input.text().strip() or self.selected_dat
-        
-        if naca_code:
-            upper, lower = gcodegen.get_naca_airfoil(naca_code, num_points=num_points)
-        elif dat_path:
-            upper, lower = gcodegen.load_airfoil_from_dat(dat_path)
-        else:
-            upper, lower = gcodegen.load_airfoil_from_dat(config.DEFAULT_DAT_FILE)
-
-        # Calculate original thickness
-        original_max_t = max(abs(yu - yl) for (xu, yu), (xl, yl) in zip(upper, lower))
-        original_root_thickness = original_max_t * root_chord
-        original_tip_thickness = original_max_t * tip_chord
-
-        # Apply percentage change
-        desired_root_thickness = original_root_thickness * (1 + root_percent / 100)
-        desired_tip_thickness = original_tip_thickness * (1 + tip_percent / 100)
+            if airfoil_type == "NACA":
+                naca_code = self.naca_input.text().strip()
+            elif airfoil_type == "File-based":
+                dat_path = self.file_input.text().strip() or self.selected_dat
             
-        root_points = gcodegen.get_airfoil_points(root_chord, desired_root_thickness, upper, lower)
-        tip_points = gcodegen.get_airfoil_points(tip_chord, desired_tip_thickness, upper, lower)
-        if not root_points or not tip_points:
-            return
-        profile_name = f"NACA {naca_code}" if naca_code else (Path(self.selected_dat).stem if self.selected_dat else "Clark-Y")
-        self.plotter.plot_3d_wing_surface(root_points, tip_points, root_chord, tip_chord, length, profile_name)
-        self.status_label.setText("3D wing visualization opened")
+            if naca_code:
+                upper, lower = gcodegen.get_naca_airfoil(naca_code, num_points=num_points)
+            elif dat_path:
+                upper, lower = gcodegen.load_airfoil_from_dat(dat_path)
+            else:
+                upper, lower = gcodegen.load_airfoil_from_dat(config.DEFAULT_DAT_FILE)
+
+            # Calculate original thickness
+            original_max_t = max(abs(yu - yl) for (xu, yu), (xl, yl) in zip(upper, lower))
+            original_root_thickness = original_max_t * root_chord
+            original_tip_thickness = original_max_t * tip_chord
+
+            # Apply percentage change
+            desired_root_thickness = original_root_thickness * (1 + root_percent / 100)
+            desired_tip_thickness = original_tip_thickness * (1 + tip_percent / 100)
+                
+            root_points = gcodegen.get_airfoil_points(root_chord, desired_root_thickness, upper, lower)
+            tip_points = gcodegen.get_airfoil_points(tip_chord, desired_tip_thickness, upper, lower)
+            if not root_points or not tip_points:
+                QMessageBox.warning(self, "Visualization Error", "No valid airfoil points to visualize")
+                return
+            profile_name = f"NACA {naca_code}" if naca_code else (Path(self.selected_dat).stem if self.selected_dat else "Clark-Y")
+            self.plotter.plot_3d_wing_surface(root_points, tip_points, root_chord, tip_chord, length, profile_name)
+            self.status_label.setText("3D wing visualization opened")
+        except Exception as e:
+            QMessageBox.critical(self, "Visualization Error", f"Failed to create 3D wing visualization: {e}")
 
     def on_visualize_gcode(self):
-        feed, clear, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a = self._params()
-        # Use the G-code from the text edit widget
-        g = self.gcode_view.toPlainText().strip()
-        if not g:
-            return
-        # Parse points
-        points = gcodegen.parse_gcode_path(g)
-        self.plotter.plot_3d_gcode_paths(points, length)
+        try:
+            feed, clear, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a = self._params()
+            # Use the G-code from the text edit widget
+            g = self.gcode_view.toPlainText().strip()
+            if not g:
+                QMessageBox.warning(self, "Visualization Error", "No G-code to visualize")
+                return
+            # Parse points
+            points = gcodegen.parse_gcode_path(g)
+            if not points:
+                QMessageBox.warning(self, "Visualization Error", "No valid points found in G-code")
+                return
+            self.plotter.plot_3d_gcode_paths(points, length)
+        except Exception as e:
+            QMessageBox.critical(self, "Visualization Error", f"Failed to create 3D G-code visualization: {e}")
 
     def on_simulate(self):
         if self.simulation_manager.state == 'running':
@@ -661,34 +698,38 @@ class MainWindow(QMainWindow):
             return
 
         # Start simulation
-        feed, clear, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a = self._params()
-        gcode_text = self.gcode_view.toPlainText().strip()
-        if not gcode_text:
-            return
+        try:
+            feed, clear, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a = self._params()
+            gcode_text = self.gcode_view.toPlainText().strip()
+            if not gcode_text:
+                QMessageBox.warning(self, "Simulation Error", "No G-code to simulate")
+                return
 
-        # Clear simulation view
-        self.simulation_view.clear()
+            # Clear simulation view
+            self.simulation_view.clear()
 
-        # Clear airfoil views for simulation start
-        self.update_airfoil_views_with_points([])
+            # Clear airfoil views for simulation start
+            self.update_airfoil_views_with_points([])
 
-        # Simulation parameters
-        scale = config.SIM_SCALE  # real-time scale
+            # Simulation parameters
+            scale = config.SIM_SCALE  # real-time scale
 
-        # Start simulation
-        self.simulation_manager.start_simulation(gcode_text, scale, foam_width, foam_height)
+            # Start simulation
+            self.simulation_manager.start_simulation(gcode_text, scale, foam_width, foam_height)
 
-        # Set plot limits
-        self.full_root_xlim = self.simulation_manager.full_root_xlim
-        self.full_root_ylim = self.simulation_manager.full_root_ylim
-        self.full_tip_xlim = self.simulation_manager.full_tip_xlim
-        self.full_tip_ylim = self.simulation_manager.full_tip_ylim
+            # Set plot limits
+            self.full_root_xlim = self.simulation_manager.full_root_xlim
+            self.full_root_ylim = self.simulation_manager.full_root_ylim
+            self.full_tip_xlim = self.simulation_manager.full_tip_xlim
+            self.full_tip_ylim = self.simulation_manager.full_tip_ylim
 
-        self.simulate_action.setText("Stop Simulation")
-        self.simulate_action.setToolTip("Stop Simulation")
-        self.simulate_action.setIcon(self.style().standardIcon(QStyle.SP_MediaPause))
-        self.status_label.setText("Simulation started")
-        self.left_widget.setCurrentIndex(1)  # Switch to Simulation tab
+            self.simulate_action.setText("Stop Simulation")
+            self.simulate_action.setToolTip("Stop Simulation")
+            self.simulate_action.setIcon(self.style().standardIcon(QStyle.SP_MediaPause))
+            self.status_label.setText("Simulation started")
+            self.left_widget.setCurrentIndex(1)  # Switch to Simulation tab
+        except Exception as e:
+            QMessageBox.critical(self, "Simulation Error", f"Failed to start simulation: {e}")
 
     def save_settings(self):
         """Save current settings to settings.json"""
