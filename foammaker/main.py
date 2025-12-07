@@ -15,13 +15,17 @@ import matplotlib.pyplot as plt
 from mpl_toolkits.mplot3d import Axes3D
 import numpy as np
 from . import gcodegen
+from . import config
+from . import plotter
+from . import simulation
+from . import settings_manager
 
 
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Foam Cutter - Professional CNC Wing Generator")
-        self.setMinimumSize(1200, 800)
+        self.setMinimumSize(config.WINDOW_MIN_WIDTH, config.WINDOW_MIN_HEIGHT)
         central = QWidget()
         self.setCentralWidget(central)
         self.create_menu_bar()
@@ -59,10 +63,10 @@ class MainWindow(QMainWindow):
         self.dynamic_layout.setSpacing(5)
         # NACA and file inputs
         self.naca_label = QLabel("NACA Code:")
-        self.naca_input = QLineEdit("2412")
+        self.naca_input = QLineEdit(config.DEFAULT_NACA_CODE)
         self.file_label = QLabel("File Path:")
         self.file_input = QLineEdit("")
-        self.selected_dat = "k3.dat"
+        self.selected_dat = config.DEFAULT_DAT_FILE
         # Add to dynamic layout
         self.dynamic_layout.addWidget(self.naca_label)
         self.dynamic_layout.addWidget(self.naca_input)
@@ -81,16 +85,16 @@ class MainWindow(QMainWindow):
         cutting_hbox = QHBoxLayout(cutting_group)
         # Left column
         left_form = QFormLayout()
-        self.feed_input = QLineEdit("200")
+        self.feed_input = QLineEdit(str(config.DEFAULT_FEEDRATE))
         left_form.addRow("Feedrate (mm/min):", self.feed_input)
         cutting_hbox.addLayout(left_form)
         # Right column
         right_form = QFormLayout()
-        self.clear_input = QLineEdit("5")
+        self.clear_input = QLineEdit(str(config.DEFAULT_CLEARANCE))
         right_form.addRow("Clearance (mm):", self.clear_input)
-        self.wire_l_input = QLineEdit("15")
+        self.wire_l_input = QLineEdit(str(config.DEFAULT_WIRE_LENGTH))
         right_form.addRow("Wire Length (mm):", self.wire_l_input)
-        self.num_points_input = QLineEdit("100")
+        self.num_points_input = QLineEdit(str(config.DEFAULT_NUM_POINTS))
         right_form.addRow("Number of Points:", self.num_points_input)
         cutting_hbox.addLayout(right_form)
         cutting_layout.addWidget(cutting_group)
@@ -104,24 +108,24 @@ class MainWindow(QMainWindow):
         # Root and Tip Chord side by side
         chord_layout = QHBoxLayout()
         chord_layout.addWidget(QLabel("Root:"))
-        self.root_w_input = QLineEdit("200")
+        self.root_w_input = QLineEdit(str(config.DEFAULT_ROOT_CHORD))
         chord_layout.addWidget(self.root_w_input)
         chord_layout.addWidget(QLabel("Tip:"))
-        self.tip_w_input = QLineEdit("150")
+        self.tip_w_input = QLineEdit(str(config.DEFAULT_TIP_CHORD))
         chord_layout.addWidget(self.tip_w_input)
         chord_layout.addStretch()
         dimensions_form.addRow("Chord (mm):", chord_layout)
         # Root and Tip Thickness side by side
         thickness_layout = QHBoxLayout()
         thickness_layout.addWidget(QLabel("Root:"))
-        self.root_h_input = QLineEdit("0")
+        self.root_h_input = QLineEdit(str(config.DEFAULT_ROOT_THICKNESS_CHANGE))
         thickness_layout.addWidget(self.root_h_input)
         thickness_layout.addWidget(QLabel("Tip:"))
-        self.tip_h_input = QLineEdit("0")
+        self.tip_h_input = QLineEdit(str(config.DEFAULT_TIP_THICKNESS_CHANGE))
         thickness_layout.addWidget(self.tip_h_input)
         thickness_layout.addStretch()
         dimensions_form.addRow("Thickness Change (%):", thickness_layout)
-        self.length_input = QLineEdit("100")
+        self.length_input = QLineEdit(str(config.DEFAULT_SPAN_LENGTH))
         dimensions_form.addRow("Span Length (mm):", self.length_input)
         dimensions_layout.addWidget(dimensions_group)
 
@@ -132,11 +136,11 @@ class MainWindow(QMainWindow):
         foam_layout = QVBoxLayout(foam_tab)
         foam_group = QGroupBox("Foam Block Dimensions")
         foam_form = QFormLayout(foam_group)
-        self.foam_width_input = QLineEdit("300")
+        self.foam_width_input = QLineEdit(str(config.DEFAULT_FOAM_WIDTH))
         foam_form.addRow("Foam Block Width (mm):", self.foam_width_input)
-        self.foam_height_input = QLineEdit("50")
+        self.foam_height_input = QLineEdit(str(config.DEFAULT_FOAM_HEIGHT))
         foam_form.addRow("Foam Block Height (mm):", self.foam_height_input)
-        self.foam_depth_input = QLineEdit("200")
+        self.foam_depth_input = QLineEdit(str(config.DEFAULT_FOAM_DEPTH))
         foam_form.addRow("Foam Block Depth (mm):", self.foam_depth_input)
         foam_layout.addWidget(foam_group)
         tab_widget.addTab(foam_tab, "Foam Block")
@@ -151,9 +155,9 @@ class MainWindow(QMainWindow):
         root_row = QHBoxLayout()
         root_label = QLabel("Root Offsets (X/Y):")
         root_row.addWidget(root_label)
-        self.offset_x_input = QLineEdit("0")
+        self.offset_x_input = QLineEdit(str(config.DEFAULT_OFFSET_X))
         root_row.addWidget(self.offset_x_input)
-        self.offset_y_input = QLineEdit("0")
+        self.offset_y_input = QLineEdit(str(config.DEFAULT_OFFSET_Y))
         root_row.addWidget(self.offset_y_input)
         root_row.addStretch()
         offsets_group_layout.addLayout(root_row)
@@ -161,9 +165,9 @@ class MainWindow(QMainWindow):
         tip_row = QHBoxLayout()
         tip_label = QLabel("Tip Offsets (Z/A):")
         tip_row.addWidget(tip_label)
-        self.offset_z_input = QLineEdit("0")
+        self.offset_z_input = QLineEdit(str(config.DEFAULT_OFFSET_Z))
         tip_row.addWidget(self.offset_z_input)
-        self.offset_a_input = QLineEdit("0")
+        self.offset_a_input = QLineEdit(str(config.DEFAULT_OFFSET_A))
         tip_row.addWidget(self.offset_a_input)
         tip_row.addStretch()
         offsets_group_layout.addLayout(tip_row)
@@ -244,18 +248,25 @@ class MainWindow(QMainWindow):
         self.debounce_timer = QTimer()
         self.debounce_timer.setSingleShot(True)
         self.debounce_timer.timeout.connect(self.on_airfoil)
-        self.sim_running = False
+
+        # Simulation manager
+        self.simulation_manager = simulation.SimulationManager(
+            on_log_update=lambda line: self.simulation_view.append(line),
+            on_plot_update=lambda points: self.update_airfoil_views_with_points(points),
+            on_simulation_end=self.on_simulation_end
+        )
 
         # Settings and projects
         self.settings_file = Path.cwd() / "settings.json"
         self.projects_dir = Path.cwd() / "projects"
-        self.projects_dir.mkdir(exist_ok=True)
-        self.current_project_path = None
+        self.settings_manager = settings_manager.SettingsManager(self.settings_file, self.projects_dir)
 
         # Initialize foam dimensions
-        self.foam_width = 300.0
-        self.foam_height = 50.0
-        self.foam_depth = 200.0
+        self.foam_width = config.DEFAULT_FOAM_WIDTH
+        self.foam_height = config.DEFAULT_FOAM_HEIGHT
+        self.foam_depth = config.DEFAULT_FOAM_DEPTH
+
+        self.plotter = plotter.AirfoilPlotter(self.root_figure, self.root_canvas, self.tip_figure, self.tip_canvas, self.foam_width, self.foam_height, self.foam_depth)
 
         self.on_airfoil_type_changed("File-based")
 
@@ -377,7 +388,7 @@ class MainWindow(QMainWindow):
             self.selected_dat = None
             self.on_airfoil()
         elif text == "File-based":
-            self.selected_dat = self.selected_dat or "k3.dat"
+            self.selected_dat = self.selected_dat or config.DEFAULT_DAT_FILE
             self.dat_label.setText(f"Using: {Path(self.selected_dat).name}")
             self.naca_label.hide()
             self.naca_input.hide()
@@ -418,181 +429,79 @@ class MainWindow(QMainWindow):
 
     def update_airfoil_views_with_points(self, points):
         """Update the 2D airfoil profile views with given points."""
-        if not points:
-            # Clear plots if no points
-            self.root_figure.clear()
-            self.root_canvas.draw()
-            self.tip_figure.clear()
-            self.tip_canvas.draw()
-            return
-
-        # Extract root and tip points with type
-        root_points = [(x, y, t) for x, y, z, a, t in points]  # x=root_x, y=root_z, t=type
-        tip_points = [(a, z, t) for x, y, z, a, t in points]   # a=tip_x, z=tip_z, t=type
-
-        # Update root plot
-        self.root_figure.clear()
-        if root_points:
-            ax_root = self.root_figure.add_subplot(111)
-            # Use fixed limits if available (during simulation), else calculate
-            all_x = [x for x, y, t in root_points]
-            all_y = [y for x, y, t in root_points]
-            # Include foam block dimensions
-            all_x.extend([0, self.foam_width])
-            all_y.extend([0, self.foam_height])
-            if hasattr(self, 'full_root_xlim'):
-                x_min, x_max = self.full_root_xlim
-                y_min, y_max = self.full_root_ylim
-            else:
-                x_min, x_max = min(all_x), max(all_x)
-                y_min, y_max = min(all_y), max(all_y)
-            x_range = x_max - x_min
-            y_range = y_max - y_min
-            padding_x = x_range * 0.10
-            padding_y = y_range * 0.10
-            ax_root.set_xlim(x_min - padding_x, x_max + padding_x)
-            ax_root.set_ylim(y_min - padding_y, y_max + padding_y)
-            # Add foam block rectangle
-            rect_root = plt.Rectangle((0, 0), self.foam_width, self.foam_height, fill=False, color='black', linewidth=1, alpha=0.5)
-            ax_root.add_patch(rect_root)
-            # Plot lines between consecutive points based on the type of the move to the second point
-            rapid_plotted = False
-            cutting_plotted = False
-            if len(root_points) > 1:
-                for i in range(1, len(root_points)):
-                    x1, y1, _ = root_points[i-1]
-                    x2, y2, t = root_points[i]
-                    if t == 'G0':
-                        label = 'Rapid' if not rapid_plotted else None
-                        ax_root.plot([x1, x2], [y1, y2], 'b:', linewidth=2, label=label)
-                        rapid_plotted = True
-                    elif t == 'G1':
-                        label = 'Cutting' if not cutting_plotted else None
-                        ax_root.plot([x1, x2], [y1, y2], 'r-', linewidth=2, label=label)
-                        cutting_plotted = True
-            ax_root.set_title('Root Airfoil')
-            ax_root.set_xlabel('Chord (mm)')
-            ax_root.set_ylabel('Thickness (mm)')
-            ax_root.set_aspect('equal', adjustable='box')
-            if rapid_plotted or cutting_plotted:
-                ax_root.legend(loc='upper left', bbox_to_anchor=(1, 1))
-        self.root_canvas.draw()
-
-        # Update tip plot
-        self.tip_figure.clear()
-        if tip_points:
-            ax_tip = self.tip_figure.add_subplot(111)
-            # Use fixed limits if available (during simulation), else calculate
-            all_x = [x for x, y, t in tip_points]
-            all_y = [y for x, y, t in tip_points]
-            # Include foam block dimensions
-            all_x.extend([0, self.foam_width])
-            all_y.extend([0, self.foam_height])
-            if hasattr(self, 'full_tip_xlim'):
-                x_min, x_max = self.full_tip_xlim
-                y_min, y_max = self.full_tip_ylim
-            else:
-                x_min, x_max = min(all_x), max(all_x)
-                y_min, y_max = min(all_y), max(all_y)
-            x_range = x_max - x_min
-            y_range = y_max - y_min
-            padding_x = x_range * 0.10
-            padding_y = y_range * 0.10
-            ax_tip.set_xlim(x_min - padding_x, x_max + padding_x)
-            ax_tip.set_ylim(y_min - padding_y, y_max + padding_y)
-            # Add foam block rectangle
-            rect_tip = plt.Rectangle((0, 0), self.foam_width, self.foam_height, fill=False, color='black', linewidth=1, alpha=0.5)
-            ax_tip.add_patch(rect_tip)
-            # Plot lines between consecutive points based on the type of the move to the second point
-            rapid_plotted = False
-            cutting_plotted = False
-            if len(tip_points) > 1:
-                for i in range(1, len(tip_points)):
-                    x1, y1, _ = tip_points[i-1]
-                    x2, y2, t = tip_points[i]
-                    if t == 'G0':
-                        label = 'Rapid' if not rapid_plotted else None
-                        ax_tip.plot([x1, x2], [y1, y2], 'b:', linewidth=2, label=label)
-                        rapid_plotted = True
-                    elif t == 'G1':
-                        label = 'Cutting' if not cutting_plotted else None
-                        ax_tip.plot([x1, x2], [y1, y2], 'r-', linewidth=2, label=label)
-                        cutting_plotted = True
-            ax_tip.set_title('Tip Airfoil')
-            ax_tip.set_xlabel('Chord (mm)')
-            ax_tip.set_ylabel('Thickness (mm)')
-            ax_tip.set_aspect('equal', adjustable='box')
-            if rapid_plotted or cutting_plotted:
-                ax_tip.legend(loc='upper left', bbox_to_anchor=(1, 1))
-        self.tip_canvas.draw()
+        full_root_xlim = getattr(self, 'full_root_xlim', None)
+        full_root_ylim = getattr(self, 'full_root_ylim', None)
+        full_tip_xlim = getattr(self, 'full_tip_xlim', None)
+        full_tip_ylim = getattr(self, 'full_tip_ylim', None)
+        self.plotter.update_2d_airfoil_plots(points, full_root_xlim, full_root_ylim, full_tip_xlim, full_tip_ylim)
 
     def _params(self):
         try:
             feed = float(self.feed_input.text())
         except Exception:
-            feed = 800.0
+            feed = config.FALLBACK_FEED
         try:
             clearance = float(self.clear_input.text())
         except Exception:
-            clearance = 5.0
+            clearance = config.FALLBACK_CLEARANCE
         try:
             root_w = float(self.root_w_input.text())
         except Exception:
-            root_w = 200.0
+            root_w = config.FALLBACK_ROOT_CHORD
         try:
             root_h_percent = float(self.root_h_input.text())
         except Exception:
-            root_h_percent = 0.0
+            root_h_percent = config.FALLBACK_ROOT_THICKNESS_CHANGE
         try:
             tip_w = float(self.tip_w_input.text())
         except Exception:
-            tip_w = 150.0
+            tip_w = config.FALLBACK_TIP_CHORD
         try:
             tip_h_percent = float(self.tip_h_input.text())
         except Exception:
-            tip_h_percent = 0.0
+            tip_h_percent = config.FALLBACK_TIP_THICKNESS_CHANGE
         # Thickness percentages are returned as is
         try:
             length = float(self.length_input.text())
         except Exception:
-            length = 100.0
+            length = config.FALLBACK_SPAN_LENGTH
         try:
             wire_l = float(self.wire_l_input.text())
         except Exception:
-            wire_l = 15.0
+            wire_l = config.FALLBACK_WIRE_LENGTH
         try:
             foam_width = float(self.foam_width_input.text())
         except Exception:
-            foam_width = 300.0
+            foam_width = config.FALLBACK_FOAM_WIDTH
         try:
             foam_height = float(self.foam_height_input.text())
         except Exception:
-            foam_height = 50.0
+            foam_height = config.FALLBACK_FOAM_HEIGHT
         foam_thickness = foam_height
         try:
             foam_depth = float(self.foam_depth_input.text())
         except Exception:
-            foam_depth = 200.0
+            foam_depth = config.FALLBACK_FOAM_DEPTH
         try:
             num_points = int(self.num_points_input.text())
         except Exception:
-            num_points = 100
+            num_points = config.FALLBACK_NUM_POINTS
         try:
             offset_x = float(self.offset_x_input.text())
         except Exception:
-            offset_x = 0.0
+            offset_x = config.FALLBACK_OFFSET_X
         try:
             offset_y = float(self.offset_y_input.text())
         except Exception:
-            offset_y = 0.0
+            offset_y = config.FALLBACK_OFFSET_Y
         try:
             offset_z = float(self.offset_z_input.text())
         except Exception:
-            offset_z = 0.0
+            offset_z = config.FALLBACK_OFFSET_Z
         try:
             offset_a = float(self.offset_a_input.text())
         except Exception:
-            offset_a = 0.0
+            offset_a = config.FALLBACK_OFFSET_A
         return feed, clearance, root_w, root_h_percent, tip_w, tip_h_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a
 
     def on_select_dat(self):
@@ -624,7 +533,7 @@ class MainWindow(QMainWindow):
         elif dat_path:
             upper, lower = gcodegen.load_airfoil_from_dat(dat_path)
         else:
-            upper, lower = gcodegen.load_airfoil_from_dat("k3.dat")
+            upper, lower = gcodegen.load_airfoil_from_dat(config.DEFAULT_DAT_FILE)
 
         # Calculate original thickness
         original_max_t = max(abs(yu - yl) for (xu, yu), (xl, yl) in zip(upper, lower))
@@ -648,6 +557,7 @@ class MainWindow(QMainWindow):
         self.foam_width = foam_width
         self.foam_height = foam_height
         self.foam_depth = foam_depth
+        self.plotter.update_foam_dims(foam_width, foam_height, foam_depth)
 
         # display calculations
         calc_text = f"Root Chord: {root_chord}mm, Original Thickness: {original_root_thickness:.1f}mm, Change: {root_percent:.1f}%, Final: {desired_root_thickness:.1f}mm\n" \
@@ -662,7 +572,7 @@ class MainWindow(QMainWindow):
         # Auto-save settings
         self.save_settings()
         # Auto-save current project if exists
-        if self.current_project_path:
+        if self.settings_manager.get_current_project_path():
             self.save_current_project()
 
 
@@ -693,7 +603,7 @@ class MainWindow(QMainWindow):
         elif dat_path:
             upper, lower = gcodegen.load_airfoil_from_dat(dat_path)
         else:
-            upper, lower = gcodegen.load_airfoil_from_dat("k3.dat")
+            upper, lower = gcodegen.load_airfoil_from_dat(config.DEFAULT_DAT_FILE)
 
         # Calculate original thickness
         original_max_t = max(abs(yu - yl) for (xu, yu), (xl, yl) in zip(upper, lower))
@@ -708,63 +618,8 @@ class MainWindow(QMainWindow):
         tip_points = gcodegen.get_airfoil_points(tip_chord, desired_tip_thickness, upper, lower)
         if not root_points or not tip_points:
             return
-        # 3D plot of wing surface
-        fig = plt.figure(figsize=(10, 8))
-        ax = fig.add_subplot(111, projection='3d')
-        # Root airfoil at y = -length/2
-        y_root = -length / 2
-        x_root, z_root = zip(*root_points)
-        # Tip airfoil at y = length/2, shifted so TE aligns with root TE
-        y_tip = length / 2
-        shift_x = root_chord - tip_chord
-        x_tip, z_tip = zip(*tip_points)
-        x_tip_shifted = [x + shift_x for x in x_tip]
-        # Create surface mesh
-        import numpy as np
-        # Assume same number of points
-        n = len(x_root)
-        X = np.array([x_root, x_tip_shifted])
-        Y = np.array([[y_root] * n, [y_tip] * n])
-        Z = np.array([z_root, z_tip])
-        ax.plot_surface(X, Y, Z, color='blue', alpha=0.7)
-        # Plot foam block wireframe
-        vertices = np.array([
-            [0, -foam_depth/2, 0],
-            [foam_width, -foam_depth/2, 0],
-            [foam_width, foam_depth/2, 0],
-            [0, foam_depth/2, 0],
-            [0, -foam_depth/2, foam_height],
-            [foam_width, -foam_depth/2, foam_height],
-            [foam_width, foam_depth/2, foam_height],
-            [0, foam_depth/2, foam_height]
-        ])
-        edges = [
-            [0,1], [1,2], [2,3], [3,0],
-            [4,5], [5,6], [6,7], [7,4],
-            [0,4], [1,5], [2,6], [3,7]
-        ]
-        for edge in edges:
-            ax.plot3D(vertices[edge, 0], vertices[edge, 1], vertices[edge, 2], color='black', linewidth=1, alpha=0.5)
-
-        ax.set_xlabel('Chord (mm)')
-        ax.set_ylabel('Span (mm)')
-        ax.set_zlabel('Thickness (mm)')
         profile_name = f"NACA {naca_code}" if naca_code else (Path(self.selected_dat).stem if self.selected_dat else "Clark-Y")
-        ax.set_title(f'{profile_name} Wing Surface with Foam Block')
-        # Set equal aspect including block
-        all_x = list(x_root) + x_tip_shifted + [0, foam_width]
-        all_y = [-foam_depth/2, foam_depth/2]
-        all_z = [0, foam_height]
-        max_range = max(max(all_x) - min(all_x), foam_depth, foam_height, max(z_root) - min(z_root))
-        mid_x = (max(all_x) + min(all_x)) / 2
-        mid_y = 0
-        mid_z = foam_height / 2
-        ax.set_xlim(mid_x - max_range/2, mid_x + max_range/2)
-        ax.set_ylim(mid_y - max_range/2, mid_y + max_range/2)
-        ax.set_zlim(mid_z - max_range/2, mid_z + max_range/2)
-        ax.view_init(elev=20, azim=45)
-        plt.show()
-        self.status_label.setText("G-code cutting path visualization opened")
+        self.plotter.plot_3d_wing_surface(root_points, tip_points, root_chord, tip_chord, length, profile_name)
         self.status_label.setText("3D wing visualization opened")
 
     def on_visualize_gcode(self):
@@ -775,74 +630,12 @@ class MainWindow(QMainWindow):
             return
         # Parse points
         points = gcodegen.parse_gcode_path(g)
-        # Extract root and tip coordinates
-        root_x = []
-        root_z = []
-        tip_x = []
-        tip_z = []
-        for x, y, z, a, t in points:
-            root_x.append(x)  # root chord
-            root_z.append(y)  # root thickness
-            tip_x.append(a)   # tip chord
-            tip_z.append(z)   # tip thickness
-        # 3D plot of cutting paths
-        fig = plt.figure(figsize=(10, 8))
-        ax = fig.add_subplot(111, projection='3d')
-        # Root path at span = 0
-        if root_x:
-            span_r = [0] * len(root_x)
-            ax.plot(root_x, span_r, root_z, label='Root Cutting Path', color='blue')
-        # Tip path at span = length
-        if tip_x:
-            span_t = [length] * len(tip_x)
-            ax.plot(tip_x, span_t, tip_z, label='Tip Cutting Path', color='red')
-        # Plot foam block wireframe
-        vertices = np.array([
-            [0, -foam_depth/2, 0],
-            [foam_width, -foam_depth/2, 0],
-            [foam_width, foam_depth/2, 0],
-            [0, foam_depth/2, 0],
-            [0, -foam_depth/2, foam_height],
-            [foam_width, -foam_depth/2, foam_height],
-            [foam_width, foam_depth/2, foam_height],
-            [0, foam_depth/2, foam_height]
-        ])
-        edges = [
-            [0,1], [1,2], [2,3], [3,0],
-            [4,5], [5,6], [6,7], [7,4],
-            [0,4], [1,5], [2,6], [3,7]
-        ]
-        for edge in edges:
-            ax.plot3D(vertices[edge, 0], vertices[edge, 1], vertices[edge, 2], color='black', linewidth=1, alpha=0.5)
-
-        ax.set_xlabel('Chord (X mm)')
-        ax.set_ylabel('Span (Y mm)')
-        ax.set_zlabel('Thickness (Z mm)')
-        ax.legend()
-        # Set equal aspect including block
-        all_x = root_x + tip_x + [0, foam_width]
-        all_span = [0] * len(root_x) + [length] * len(tip_x) + [-foam_depth/2, foam_depth/2]
-        all_thickness = root_z + tip_z + [0, foam_height]
-        if all_x and all_thickness:
-            max_range = max(max(all_x) - min(all_x), max(all_span) - min(all_span), max(all_thickness) - min(all_thickness))
-            mid_x = (max(all_x) + min(all_x)) / 2
-            mid_y = (max(all_span) + min(all_span)) / 2
-            mid_z = (max(all_thickness) + min(all_thickness)) / 2
-            ax.set_xlim(mid_x - max_range/2, mid_x + max_range/2)
-            ax.set_ylim(mid_y - max_range/2, mid_y + max_range/2)
-            ax.set_zlim(mid_z - max_range/2, mid_z + max_range/2)
-        ax.view_init(elev=20, azim=45)
-        plt.show()
+        self.plotter.plot_3d_gcode_paths(points, length)
 
     def on_simulate(self):
-        if self.sim_running:
+        if self.simulation_manager.state == 'running':
             # Stop simulation
-            if hasattr(self, 'sim_timer'):
-                self.sim_timer.stop()
-            self.sim_running = False
-            self.simulate_action.setText("Simulate Cutting")
-            self.simulate_action.setToolTip("Simulate Cutting")
-            self.simulate_action.setIcon(self.style().standardIcon(QStyle.SP_MediaPlay))
+            self.simulation_manager.stop_simulation()
             self.status_label.setText("Simulation stopped")
             return
 
@@ -850,9 +643,6 @@ class MainWindow(QMainWindow):
         feed, clear, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a = self._params()
         gcode_text = self.gcode_view.toPlainText().strip()
         if not gcode_text:
-            return
-        moves = gcodegen.parse_gcode_moves(gcode_text)
-        if not moves:
             return
 
         # Clear simulation view
@@ -862,75 +652,17 @@ class MainWindow(QMainWindow):
         self.update_airfoil_views_with_points([])
 
         # Simulation parameters
-        scale = 10.0  # real-time scale
-        current_pos = {'x': 0.0, 'y': 0.0, 'z': 0.0, 'a': 0.0}
-        sim_time = 0.0
-        log_entries = []
-        cutting_points = []
+        scale = config.SIM_SCALE  # real-time scale
 
-        rapid_feedrate = 2000.0  # mm/min, assume rapid traverse speed
-        for move in moves:
-            dx = move['x'] - current_pos['x']
-            dy = move['y'] - current_pos['y']
-            dz = move['z'] - current_pos['z']
-            da = move['a'] - current_pos['a']
-            dist = math.sqrt(dx**2 + dy**2 + dz**2 + da**2)
+        # Start simulation
+        self.simulation_manager.start_simulation(gcode_text, scale, foam_width, foam_height)
 
-            if dist > 0:
-                if move['type'] == 'G1' and move['f']:
-                    speed = move['f']
-                else:
-                    speed = rapid_feedrate
-                time_taken = (dist / speed) * 60  # speed in units/min, time in seconds
-            else:
-                time_taken = 0.0  # no movement
+        # Set plot limits
+        self.full_root_xlim = self.simulation_manager.full_root_xlim
+        self.full_root_ylim = self.simulation_manager.full_root_ylim
+        self.full_tip_xlim = self.simulation_manager.full_tip_xlim
+        self.full_tip_ylim = self.simulation_manager.full_tip_ylim
 
-            sim_time += time_taken
-
-            # Determine action
-            if move['type'] == 'G1':
-                action = "Cutting"
-            elif move['z'] > current_pos['z']:
-                action = "Retracting"
-            else:
-                action = "Rapid move"
-
-            line = f"Timestamp: {sim_time:.2f}s - {action} to XY({move['x']:.2f}, {move['y']:.2f}) AZ({move['a']:.2f}, {move['z']:.2f})"
-            is_cutting = move['type'] == 'G1'
-            log_entries.append((sim_time, line, is_cutting))
-
-            if is_cutting:
-                cutting_points.append((move['x'], move['y'], move['z'], move['a']))
-
-            current_pos = {'x': move['x'], 'y': move['y'], 'z': move['z'], 'a': move['a']}
-
-        # Calculate fixed plot limits from full points including foam block
-        points = gcodegen.parse_gcode_path(gcode_text)
-        if points:
-            root_points = [(x, y) for x, y, z, a, t in points]
-            tip_points = [(a, z) for x, y, z, a, t in points]
-            if root_points:
-                x_root, y_root = zip(*root_points)
-                self.full_root_xlim = (min(list(x_root) + [0, self.foam_width]), max(list(x_root) + [0, self.foam_width]))
-                self.full_root_ylim = (min(list(y_root) + [0, self.foam_height]), max(list(y_root) + [0, self.foam_height]))
-            if tip_points:
-                x_tip, y_tip = zip(*tip_points)
-                self.full_tip_xlim = (min(list(x_tip) + [0, self.foam_width]), max(list(x_tip) + [0, self.foam_width]))
-                self.full_tip_ylim = (min(list(y_tip) + [0, self.foam_height]), max(list(y_tip) + [0, self.foam_height]))
-
-        # Start real-time display
-        self.sim_log = log_entries
-        self.sim_points = points  # all points with types
-        self.sim_index = 0
-        self.sim_start_time = time.time()
-        self.sim_scale = scale
-        if hasattr(self, 'sim_timer'):
-            self.sim_timer.stop()
-        self.sim_timer = QTimer()
-        self.sim_timer.timeout.connect(self.update_simulation)
-        self.sim_timer.start(50)  # update every 50ms
-
-        self.sim_running = True
         self.simulate_action.setText("Stop Simulation")
         self.simulate_action.setToolTip("Stop Simulation")
         self.simulate_action.setIcon(self.style().standardIcon(QStyle.SP_MediaPause))
@@ -960,47 +692,43 @@ class MainWindow(QMainWindow):
                 "offset_y": self.offset_y_input.text(),
                 "offset_z": self.offset_z_input.text(),
                 "offset_a": self.offset_a_input.text(),
-                "current_project_path": self.current_project_path or ""
+                "current_project_path": self.settings_manager.get_current_project_path() or ""
             }
-            with open(self.settings_file, 'w') as f:
-                json.dump(settings, f, indent=2)
+            self.settings_manager.save_settings(settings)
             self.status_label.setText("Settings saved")
         except Exception as e:
             self.status_label.setText(f"Error saving settings: {e}")
 
     def load_settings(self):
         """Load settings from settings.json"""
-        if not self.settings_file.exists():
-            return
         try:
-            with open(self.settings_file, 'r') as f:
-                settings = json.load(f)
+            settings = self.settings_manager.load_settings()
             # Apply settings to UI
             self.airfoil_type.setCurrentText(settings.get("airfoil_type", "File-based"))
-            self.naca_input.setText(settings.get("naca_code", "2412"))
-            self.selected_dat = settings.get("selected_dat", "k3.dat")
-            self.feed_input.setText(settings.get("feedrate", "200"))
-            self.clear_input.setText(settings.get("clearance", "5"))
-            self.wire_l_input.setText(settings.get("wire_length", "15"))
-            self.root_w_input.setText(settings.get("root_chord", "200"))
-            self.tip_w_input.setText(settings.get("tip_chord", "150"))
-            self.root_h_input.setText(settings.get("root_thickness_change", "0"))
-            self.tip_h_input.setText(settings.get("tip_thickness_change", "0"))
-            self.length_input.setText(settings.get("span_length", "100"))
-            self.num_points_input.setText(settings.get("num_points", "100"))
-            self.foam_width_input.setText(settings.get("foam_width", "300"))
-            self.foam_height_input.setText(settings.get("foam_height", "50"))
-            self.foam_depth_input.setText(settings.get("foam_depth", "200"))
-            self.offset_x_input.setText(settings.get("offset_x", "0"))
-            self.offset_y_input.setText(settings.get("offset_y", "0"))
-            self.offset_z_input.setText(settings.get("offset_z", "0"))
-            self.offset_a_input.setText(settings.get("offset_a", "0"))
-            self.current_project_path = settings.get("current_project_path") or None
+            self.naca_input.setText(settings.get("naca_code", config.DEFAULT_NACA_CODE))
+            self.selected_dat = settings.get("selected_dat", config.DEFAULT_DAT_FILE)
+            self.feed_input.setText(settings.get("feedrate", str(config.DEFAULT_FEEDRATE)))
+            self.clear_input.setText(settings.get("clearance", str(config.DEFAULT_CLEARANCE)))
+            self.wire_l_input.setText(settings.get("wire_length", str(config.DEFAULT_WIRE_LENGTH)))
+            self.root_w_input.setText(settings.get("root_chord", str(config.DEFAULT_ROOT_CHORD)))
+            self.tip_w_input.setText(settings.get("tip_chord", str(config.DEFAULT_TIP_CHORD)))
+            self.root_h_input.setText(settings.get("root_thickness_change", str(config.DEFAULT_ROOT_THICKNESS_CHANGE)))
+            self.tip_h_input.setText(settings.get("tip_thickness_change", str(config.DEFAULT_TIP_THICKNESS_CHANGE)))
+            self.length_input.setText(settings.get("span_length", str(config.DEFAULT_SPAN_LENGTH)))
+            self.num_points_input.setText(settings.get("num_points", str(config.DEFAULT_NUM_POINTS)))
+            self.foam_width_input.setText(settings.get("foam_width", str(config.DEFAULT_FOAM_WIDTH)))
+            self.foam_height_input.setText(settings.get("foam_height", str(config.DEFAULT_FOAM_HEIGHT)))
+            self.foam_depth_input.setText(settings.get("foam_depth", str(config.DEFAULT_FOAM_DEPTH)))
+            self.offset_x_input.setText(settings.get("offset_x", str(config.DEFAULT_OFFSET_X)))
+            self.offset_y_input.setText(settings.get("offset_y", str(config.DEFAULT_OFFSET_Y)))
+            self.offset_z_input.setText(settings.get("offset_z", str(config.DEFAULT_OFFSET_Z)))
+            self.offset_a_input.setText(settings.get("offset_a", str(config.DEFAULT_OFFSET_A)))
             # Update airfoil type to refresh UI
             self.on_airfoil_type_changed(self.airfoil_type.currentText())
             # Load current project if exists
-            if self.current_project_path:
-                self.load_project_from_path(self.current_project_path)
+            current_project_path = self.settings_manager.get_current_project_path()
+            if current_project_path:
+                self.load_project_from_path(current_project_path)
             self.status_label.setText("Settings loaded")
         except Exception as e:
             self.status_label.setText(f"Error loading settings: {e}")
@@ -1014,24 +742,24 @@ class MainWindow(QMainWindow):
                 settings = json.load(f)
             # Apply settings to UI
             self.airfoil_type.setCurrentText(settings.get("airfoil_type", "File-based"))
-            self.naca_input.setText(settings.get("naca_code", "2412"))
-            self.selected_dat = settings.get("selected_dat", "k3.dat")
-            self.feed_input.setText(settings.get("feedrate", "200"))
-            self.clear_input.setText(settings.get("clearance", "5"))
-            self.wire_l_input.setText(settings.get("wire_length", "15"))
-            self.root_w_input.setText(settings.get("root_chord", "200"))
-            self.tip_w_input.setText(settings.get("tip_chord", "150"))
-            self.root_h_input.setText(settings.get("root_thickness_change", "0"))
-            self.tip_h_input.setText(settings.get("tip_thickness_change", "0"))
-            self.length_input.setText(settings.get("span_length", "100"))
-            self.num_points_input.setText(settings.get("num_points", "100"))
-            self.foam_width_input.setText(settings.get("foam_width", "300"))
-            self.foam_height_input.setText(settings.get("foam_height", "50"))
-            self.foam_depth_input.setText(settings.get("foam_depth", "200"))
-            self.offset_x_input.setText(settings.get("offset_x", "0"))
-            self.offset_y_input.setText(settings.get("offset_y", "0"))
-            self.offset_z_input.setText(settings.get("offset_z", "0"))
-            self.offset_a_input.setText(settings.get("offset_a", "0"))
+            self.naca_input.setText(settings.get("naca_code", config.DEFAULT_NACA_CODE))
+            self.selected_dat = settings.get("selected_dat", config.DEFAULT_DAT_FILE)
+            self.feed_input.setText(settings.get("feedrate", str(config.DEFAULT_FEEDRATE)))
+            self.clear_input.setText(settings.get("clearance", str(config.DEFAULT_CLEARANCE)))
+            self.wire_l_input.setText(settings.get("wire_length", str(config.DEFAULT_WIRE_LENGTH)))
+            self.root_w_input.setText(settings.get("root_chord", str(config.DEFAULT_ROOT_CHORD)))
+            self.tip_w_input.setText(settings.get("tip_chord", str(config.DEFAULT_TIP_CHORD)))
+            self.root_h_input.setText(settings.get("root_thickness_change", str(config.DEFAULT_ROOT_THICKNESS_CHANGE)))
+            self.tip_h_input.setText(settings.get("tip_thickness_change", str(config.DEFAULT_TIP_THICKNESS_CHANGE)))
+            self.length_input.setText(settings.get("span_length", str(config.DEFAULT_SPAN_LENGTH)))
+            self.num_points_input.setText(settings.get("num_points", str(config.DEFAULT_NUM_POINTS)))
+            self.foam_width_input.setText(settings.get("foam_width", str(config.DEFAULT_FOAM_WIDTH)))
+            self.foam_height_input.setText(settings.get("foam_height", str(config.DEFAULT_FOAM_HEIGHT)))
+            self.foam_depth_input.setText(settings.get("foam_depth", str(config.DEFAULT_FOAM_DEPTH)))
+            self.offset_x_input.setText(settings.get("offset_x", str(config.DEFAULT_OFFSET_X)))
+            self.offset_y_input.setText(settings.get("offset_y", str(config.DEFAULT_OFFSET_Y)))
+            self.offset_z_input.setText(settings.get("offset_z", str(config.DEFAULT_OFFSET_Z)))
+            self.offset_a_input.setText(settings.get("offset_a", str(config.DEFAULT_OFFSET_A)))
             self.current_project_path = settings.get("current_project_path") or None
             # Update airfoil type to refresh UI
             self.on_airfoil_type_changed(self.airfoil_type.currentText())
@@ -1056,6 +784,10 @@ class MainWindow(QMainWindow):
     def save_current_project(self):
         """Save to current project without prompting"""
         try:
+            current_path = self.settings_manager.get_current_project_path()
+            if not current_path:
+                raise Exception("No current project set")
+            project_name = Path(current_path).stem
             settings = {
                 "airfoil_type": self.airfoil_type.currentText(),
                 "naca_code": self.naca_input.text(),
@@ -1077,18 +809,18 @@ class MainWindow(QMainWindow):
                 "offset_z": self.offset_z_input.text(),
                 "offset_a": self.offset_a_input.text()
             }
-            with open(self.current_project_path, 'w') as f:
-                json.dump(settings, f, indent=2)
-            self.status_label.setText(f"Project saved to {Path(self.current_project_path).name}")
+            self.settings_manager.save_project(settings, project_name)
+            self.status_label.setText(f"Project saved to {project_name}")
         except Exception as e:
             self.status_label.setText(f"Error saving project: {e}")
 
     def save_project_as(self):
         """Save current settings as a new project"""
-        path, _ = QFileDialog.getSaveFileName(self, "Save Project As", str(Path.cwd()), "Project files (*.json);;All files (*)")
+        path, _ = QFileDialog.getSaveFileName(self, "Save Project As", str(self.settings_manager.projects_dir), "Project files (*.json);;All files (*)")
         if not path:
             return
         try:
+            project_name = Path(path).stem
             settings = {
                 "airfoil_type": self.airfoil_type.currentText(),
                 "naca_code": self.naca_input.text(),
@@ -1104,85 +836,69 @@ class MainWindow(QMainWindow):
                 "num_points": self.num_points_input.text(),
                 "foam_width": self.foam_width_input.text(),
                 "foam_height": self.foam_height_input.text(),
-                "foam_depth": self.foam_depth_input.text()
+                "foam_depth": self.foam_depth_input.text(),
+                "offset_x": self.offset_x_input.text(),
+                "offset_y": self.offset_y_input.text(),
+                "offset_z": self.offset_z_input.text(),
+                "offset_a": self.offset_a_input.text()
             }
-            with open(path, 'w') as f:
-                json.dump(settings, f, indent=2)
-            self.current_project_path = path
-            self.status_label.setText(f"Project saved to {Path(path).name}")
+            self.settings_manager.save_project(settings, project_name)
+            self.status_label.setText(f"Project saved to {project_name}")
         except Exception as e:
             self.status_label.setText(f"Error saving project: {e}")
 
     def load_project_from_path(self, path):
         """Load project from path without prompting"""
         try:
-            with open(path, 'r') as f:
-                settings = json.load(f)
+            project_name = Path(path).stem
+            settings = self.settings_manager.load_project(project_name)
             # Apply settings
             self.airfoil_type.setCurrentText(settings.get("airfoil_type", "File-based"))
-            self.naca_input.setText(settings.get("naca_code", "2412"))
-            selected_dat = settings.get("selected_dat", "k3.dat")
+            self.naca_input.setText(settings.get("naca_code", config.DEFAULT_NACA_CODE))
+            selected_dat = settings.get("selected_dat", config.DEFAULT_DAT_FILE)
             if selected_dat and Path(selected_dat).exists():
                 self.selected_dat = selected_dat
                 self.file_input.setText(selected_dat)
                 self.dat_label.setText(f"Using: {Path(selected_dat).name}")
             else:
                 self.status_label.setText(f"Warning: Airfoil file '{selected_dat}' not found")
-                self.selected_dat = "k3.dat"
-                self.file_input.setText("k3.dat")
-                self.dat_label.setText("Using: k3.dat (default)")
-            self.feed_input.setText(settings.get("feedrate", "200"))
-            self.clear_input.setText(settings.get("clearance", "5"))
-            self.wire_l_input.setText(settings.get("wire_length", "15"))
-            self.root_w_input.setText(settings.get("root_chord", "200"))
-            self.tip_w_input.setText(settings.get("tip_chord", "150"))
-            self.root_h_input.setText(settings.get("root_thickness_change", "0"))
-            self.tip_h_input.setText(settings.get("tip_thickness_change", "0"))
-            self.length_input.setText(settings.get("span_length", "100"))
-            self.num_points_input.setText(settings.get("num_points", "100"))
-            self.foam_width_input.setText(settings.get("foam_width", "300"))
-            self.foam_height_input.setText(settings.get("foam_height", "50"))
-            self.foam_depth_input.setText(settings.get("foam_depth", "200"))
-            self.offset_x_input.setText(settings.get("offset_x", "0"))
-            self.offset_y_input.setText(settings.get("offset_y", "0"))
-            self.offset_z_input.setText(settings.get("offset_z", "0"))
-            self.offset_a_input.setText(settings.get("offset_a", "0"))
+                self.selected_dat = config.DEFAULT_DAT_FILE
+                self.file_input.setText(config.DEFAULT_DAT_FILE)
+                self.dat_label.setText(f"Using: {config.DEFAULT_DAT_FILE} (default)")
+            self.feed_input.setText(settings.get("feedrate", str(config.DEFAULT_FEEDRATE)))
+            self.clear_input.setText(settings.get("clearance", str(config.DEFAULT_CLEARANCE)))
+            self.wire_l_input.setText(settings.get("wire_length", str(config.DEFAULT_WIRE_LENGTH)))
+            self.root_w_input.setText(settings.get("root_chord", str(config.DEFAULT_ROOT_CHORD)))
+            self.tip_w_input.setText(settings.get("tip_chord", str(config.DEFAULT_TIP_CHORD)))
+            self.root_h_input.setText(settings.get("root_thickness_change", str(config.DEFAULT_ROOT_THICKNESS_CHANGE)))
+            self.tip_h_input.setText(settings.get("tip_thickness_change", str(config.DEFAULT_TIP_THICKNESS_CHANGE)))
+            self.length_input.setText(settings.get("span_length", str(config.DEFAULT_SPAN_LENGTH)))
+            self.num_points_input.setText(settings.get("num_points", str(config.DEFAULT_NUM_POINTS)))
+            self.foam_width_input.setText(settings.get("foam_width", str(config.DEFAULT_FOAM_WIDTH)))
+            self.foam_height_input.setText(settings.get("foam_height", str(config.DEFAULT_FOAM_HEIGHT)))
+            self.foam_depth_input.setText(settings.get("foam_depth", str(config.DEFAULT_FOAM_DEPTH)))
+            self.offset_x_input.setText(settings.get("offset_x", str(config.DEFAULT_OFFSET_X)))
+            self.offset_y_input.setText(settings.get("offset_y", str(config.DEFAULT_OFFSET_Y)))
+            self.offset_z_input.setText(settings.get("offset_z", str(config.DEFAULT_OFFSET_Z)))
+            self.offset_a_input.setText(settings.get("offset_a", str(config.DEFAULT_OFFSET_A)))
             # Update airfoil type and regenerate
             self.on_airfoil_type_changed(self.airfoil_type.currentText())
-            self.current_project_path = path
-            self.status_label.setText(f"Project loaded from {Path(path).name}")
+            self.status_label.setText(f"Project loaded from {project_name}")
         except Exception as e:
             self.status_label.setText(f"Error loading project: {e}")
 
     def load_project(self):
         """Load a project from file"""
-        path, _ = QFileDialog.getOpenFileName(self, "Open Project", str(Path.cwd()), "Project files (*.json);;All files (*)")
+        path, _ = QFileDialog.getOpenFileName(self, "Open Project", str(self.settings_manager.projects_dir), "Project files (*.json);;All files (*)")
         if not path:
             return
         self.load_project_from_path(path)
 
-    def update_simulation(self):
-        if not hasattr(self, 'sim_log') or self.sim_index >= len(self.sim_log):
-            self.sim_timer.stop()
-            self.sim_running = False
-            self.simulate_action.setText("Simulate Cutting")
-            self.simulate_action.setToolTip("Simulate Cutting")
-            self.simulate_action.setIcon(self.style().standardIcon(QStyle.SP_MediaPlay))
-            return
-        elapsed = (time.time() - self.sim_start_time) * self.sim_scale
-        updated = False
-        while self.sim_index < len(self.sim_log) and self.sim_log[self.sim_index][0] <= elapsed:
-            self.simulation_view.append(self.sim_log[self.sim_index][1])
-            self.sim_index += 1
-            updated = True
-        if updated:
-            self.update_airfoil_views_with_points(self.sim_points[:self.sim_index])
-        if self.sim_index >= len(self.sim_log):
-            self.sim_timer.stop()
-            self.sim_running = False
-            self.simulate_action.setText("Simulate Cutting")
-            self.simulate_action.setToolTip("Simulate Cutting")
-            self.simulate_action.setIcon(self.style().standardIcon(QStyle.SP_MediaPlay))
+    def on_simulation_end(self):
+        self.simulate_action.setText("Simulate Cutting")
+        self.simulate_action.setToolTip("Simulate Cutting")
+        self.simulate_action.setIcon(self.style().standardIcon(QStyle.SP_MediaPlay))
+        self.status_label.setText("Simulation completed")
 
 
 def main():

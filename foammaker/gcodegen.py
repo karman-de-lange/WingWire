@@ -2,6 +2,7 @@
 from typing import List, Tuple
 import re
 import numpy as np
+from . import config
 
 Point = Tuple[float, float]
 
@@ -36,7 +37,7 @@ def load_airfoil_from_dat(path: str) -> tuple[List[Tuple[float, float]], List[Tu
     return upper, lower
 
 # Load Clark-Y airfoil
-CLARK_Y_UPPER, CLARK_Y_LOWER = load_airfoil_from_dat("clark_y.dat")
+CLARK_Y_UPPER, CLARK_Y_LOWER = load_airfoil_from_dat(config.CLARK_Y_DAT)
 
 def get_airfoil_points(chord: float, thickness: float, upper: List[Tuple[float, float]] = None, lower: List[Tuple[float, float]] = None, is_naca: bool = False) -> List[Point]:
     """Generate airfoil points scaled to given chord and thickness.
@@ -110,7 +111,7 @@ def get_naca_airfoil(code: str, num_points: int = 100) -> Tuple[List[Point], Lis
     lower = list(zip(xl, yl))  # LE->TE
     return upper, lower
 
-def header(feedrate: float = 1000.0, clearance: float = 5.0) -> List[str]:
+def header(feedrate: float = config.HEADER_FEEDRATE, clearance: float = config.HEADER_CLEARANCE) -> List[str]:
     return [
         "G21",
         "G17",
@@ -144,7 +145,7 @@ def _format_move(x: float = None, y: float = None, z: float = None, a: float = N
 
 
 
-def tapered_airfoil(root_chord: float, root_thickness: float, tip_chord: float, tip_thickness: float, length: float, foam_height: float, feedrate: float = 800.0, clearance: float = 60.0, wire_length: float = 60.0, dat_path: str = None, naca_code: str = None, num_points: int = 100, offset_x: float = 0.0, offset_y: float = 0.0, offset_z: float = 0.0, offset_a: float = 0.0) -> str:
+def tapered_airfoil(root_chord: float, root_thickness: float, tip_chord: float, tip_thickness: float, length: float, foam_height: float, feedrate: float = config.TAPERED_FEEDRATE, clearance: float = config.TAPERED_CLEARANCE, wire_length: float = config.TAPERED_WIRE_LENGTH, dat_path: str = None, naca_code: str = None, num_points: int = 100, offset_x: float = 0.0, offset_y: float = 0.0, offset_z: float = 0.0, offset_a: float = 0.0) -> str:
     """Generate G-code for tapered airfoil wing by cutting the wing outline."""
     lines = header(feedrate=feedrate, clearance=clearance)
     lines.append(f"(Tapered Airfoil: root_chord={root_chord:.1f} root_thickness={root_thickness:.1f} tip_chord={tip_chord:.1f} tip_thickness={tip_thickness:.1f} span={length:.1f})")
@@ -200,7 +201,7 @@ def tapered_airfoil(root_chord: float, root_thickness: float, tip_chord: float, 
     return "\n".join(lines) + "\n"
 
 
-def polyline(points: List[Point], feedrate: float = 800.0, cut_depth: float = 5.0, clearance: float = 5.0, closed: bool = True) -> str:
+def polyline(points: List[Point], feedrate: float = config.POLYLINE_FEEDRATE, cut_depth: float = config.POLYLINE_CUT_DEPTH, clearance: float = config.POLYLINE_CLEARANCE, closed: bool = True) -> str:
     """Generate G-code for a polyline. If closed, returns to the first point."""
     if not points:
         return ""
@@ -290,3 +291,38 @@ def parse_gcode_moves(gcode: str) -> List[dict]:
             })
             current_x, current_y, current_z, current_a, current_f = new_x, new_y, new_z, new_a, new_f
     return moves
+
+
+def cut_lightning_holes(holes, foam_width, foam_height, feedrate=config.TAPERED_FEEDRATE, clearance=config.TAPERED_CLEARANCE):
+    """Generate G-code for cutting lightning holes."""
+    lines = header(feedrate=feedrate, clearance=clearance)
+    lines.append("(Lightning Holes)")
+    for hole in holes:
+        span_pos = hole["span_position"]
+        diameter = hole["diameter"]
+        center_x = foam_width / 2
+        lines.append(f"G0 X{center_x:.3f} Y{span_pos:.3f} Z{clearance:.3f}")
+        lines.append(f"G1 X{center_x:.3f} Y{span_pos:.3f} Z0.0 F{feedrate:.1f}")
+        lines.append(f"G0 Z{clearance:.3f}")
+    lines += footer()
+    return "\n".join(lines) + "\n"
+
+
+def cut_spar_locations(spars, length, root_chord, tip_chord, foam_height, wire_length, feedrate=config.TAPERED_FEEDRATE, clearance=config.TAPERED_CLEARANCE):
+    """Generate G-code for cutting spar locations."""
+    lines = header(feedrate=feedrate, clearance=clearance)
+    lines.append("(Spar Locations)")
+    for spar in spars:
+        span_percentage = spar["span_percentage"]
+        chord_percentage = spar["chord_percentage"]
+        span_pos = span_percentage * length / 100
+        chord = root_chord + (tip_chord - root_chord) * span_pos / length
+        x_pos = chord_percentage * chord / 100
+        x_start = x_pos - 5
+        x_end = x_pos + 5
+        lines.append(f"G0 X{x_start:.3f} Y{span_pos:.3f} Z{clearance:.3f}")
+        lines.append(f"G1 X{x_start:.3f} Y{span_pos:.3f} Z0.0 F{feedrate:.1f}")
+        lines.append(f"G1 X{x_end:.3f} Y{span_pos:.3f} Z0.0 F{feedrate:.1f}")
+        lines.append(f"G0 Z{clearance:.3f}")
+    lines += footer()
+    return "\n".join(lines) + "\n"
