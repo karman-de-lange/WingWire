@@ -28,10 +28,17 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(config.WINDOW_MIN_WIDTH, config.WINDOW_MIN_HEIGHT)
         central = QWidget()
         self.setCentralWidget(central)
+        self.v = QVBoxLayout(central)
+
         self.create_menu_bar()
         self.create_toolbar()
-        v = QVBoxLayout(central)
+        self.create_ui_tabs()
+        self.setup_connections()
+        self.setup_layout()
+        self.initialize_managers()
+        self.initialize_app()
 
+    def create_ui_tabs(self):
         # selected dat file
         self.dat_label = QLabel("Using Clark-Y (default)")
         self.status_label = QLabel("Ready")
@@ -185,11 +192,12 @@ class MainWindow(QMainWindow):
         tab_widget.addTab(status_tab, "Status")
         
         tab_widget.addTab(offsets_tab, "Reposition Offsets")
-        
 
         # Place tabs in the layout
-        v.addWidget(tab_widget)
+        self.tab_widget = tab_widget
+        self.v.addWidget(tab_widget)
 
+    def setup_connections(self):
         # Connect parameter inputs to auto-generate
         self.feed_input.textChanged.connect(self.debounce_on_airfoil)
         self.clear_input.textChanged.connect(self.debounce_on_airfoil)
@@ -208,7 +216,6 @@ class MainWindow(QMainWindow):
         self.offset_z_input.textChanged.connect(self.debounce_on_airfoil)
         self.offset_a_input.textChanged.connect(self.debounce_on_airfoil)
 
-
         # gcode view
         self.gcode_view = QTextEdit()
 
@@ -219,6 +226,7 @@ class MainWindow(QMainWindow):
         # Connect G-code changes to update airfoil views
         self.gcode_view.textChanged.connect(self.update_airfoil_views)
 
+    def setup_layout(self):
         # Create splitter for left (editor) and right (ISO view)
         splitter = QSplitter(Qt.Horizontal)
         self.left_widget = QTabWidget()
@@ -239,16 +247,17 @@ class MainWindow(QMainWindow):
         splitter.addWidget(right_widget)
         splitter.setSizes([450, 550])  # G-code left 450, images right 550
 
-        v.addWidget(splitter)
+        self.v.addWidget(splitter)
 
         # Set stretch factors to allocate more space to bottom splitter
-        v.setStretchFactor(tab_widget, 0)
-        v.setStretchFactor(splitter, 1)
+        self.v.setStretchFactor(self.tab_widget, 0)
+        self.v.setStretchFactor(splitter, 1)
 
         self.debounce_timer = QTimer()
         self.debounce_timer.setSingleShot(True)
         self.debounce_timer.timeout.connect(self.on_airfoil)
 
+    def initialize_managers(self):
         # Simulation manager
         self.simulation_manager = simulation.SimulationManager(
             on_log_update=lambda line: self.simulation_view.append(line),
@@ -268,6 +277,7 @@ class MainWindow(QMainWindow):
 
         self.plotter = plotter.AirfoilPlotter(self.root_figure, self.root_canvas, self.tip_figure, self.tip_canvas, self.foam_width, self.foam_height, self.foam_depth)
 
+    def initialize_app(self):
         self.on_airfoil_type_changed("File-based")
 
         # Load settings on startup
@@ -514,20 +524,7 @@ class MainWindow(QMainWindow):
             # Auto-generate G-code when file is selected
             self.on_airfoil()
 
-    def on_airfoil(self):
-        feed, clear, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a = self._params()
-        # Clear previous G-code
-        self.gcode_view.clear()
-
-        airfoil_type = self.airfoil_type.currentText()
-        naca_code = None
-        dat_path = None
-
-        if airfoil_type == "NACA":
-            naca_code = self.naca_input.text().strip()
-        elif airfoil_type == "File-based":
-            dat_path = self.file_input.text().strip() or self.selected_dat
-
+    def generate_gcode(self, feed, clear, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, airfoil_type, naca_code, dat_path):
         if naca_code:
             upper, lower = gcodegen.get_naca_airfoil(naca_code, num_points=num_points)
         elif dat_path:
@@ -549,6 +546,35 @@ class MainWindow(QMainWindow):
                                         feedrate=feed, clearance=clear, wire_length=wire_l,
                                         dat_path=dat_path, naca_code=naca_code, num_points=num_points,
                                         offset_x=offset_x, offset_y=offset_y, offset_z=offset_z, offset_a=offset_a)
+        return g, original_root_thickness, original_tip_thickness, desired_root_thickness, desired_tip_thickness
+
+    def update_calculations(self, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_width, foam_height, foam_depth, airfoil_type, num_points, original_root_thickness, original_tip_thickness, desired_root_thickness, desired_tip_thickness):
+        # display calculations
+        calc_text = f"Root Chord: {root_chord}mm, Original Thickness: {original_root_thickness:.1f}mm, Change: {root_percent:.1f}%, Final: {desired_root_thickness:.1f}mm\n" \
+                    f"Tip Chord: {tip_chord}mm, Original Thickness: {original_tip_thickness:.1f}mm, Change: {tip_percent:.1f}%, Final: {desired_tip_thickness:.1f}mm\n" \
+                    f"Span: {length}mm, Wire Length: {wire_l}mm\n" \
+                    f"Foam Block: {foam_width}x{foam_height}x{foam_depth} mm\n" \
+                    f"Airfoil: {airfoil_type}, Points: {num_points}"
+        self.calc_view.setText(calc_text)
+
+    def on_airfoil(self):
+        feed, clear, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a = self._params()
+        # Clear previous G-code
+        self.gcode_view.clear()
+
+        airfoil_type = self.airfoil_type.currentText()
+        naca_code = None
+        dat_path = None
+
+        if airfoil_type == "NACA":
+            naca_code = self.naca_input.text().strip()
+        elif airfoil_type == "File-based":
+            dat_path = self.file_input.text().strip() or self.selected_dat
+
+        g, original_root_thickness, original_tip_thickness, desired_root_thickness, desired_tip_thickness = self.generate_gcode(
+            feed, clear, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, airfoil_type, naca_code, dat_path
+        )
+
         # Temporarily disconnect to avoid triggering update_airfoil_views on setPlainText
         self.gcode_view.textChanged.disconnect(self.update_airfoil_views)
         self.gcode_view.setPlainText(g)
@@ -559,13 +585,8 @@ class MainWindow(QMainWindow):
         self.foam_depth = foam_depth
         self.plotter.update_foam_dims(foam_width, foam_height, foam_depth)
 
-        # display calculations
-        calc_text = f"Root Chord: {root_chord}mm, Original Thickness: {original_root_thickness:.1f}mm, Change: {root_percent:.1f}%, Final: {desired_root_thickness:.1f}mm\n" \
-                    f"Tip Chord: {tip_chord}mm, Original Thickness: {original_tip_thickness:.1f}mm, Change: {tip_percent:.1f}%, Final: {desired_tip_thickness:.1f}mm\n" \
-                    f"Span: {length}mm, Wire Length: {wire_l}mm\n" \
-                    f"Foam Block: {foam_width}x{foam_height}x{foam_depth} mm\n" \
-                    f"Airfoil: {airfoil_type}, Points: {num_points}"
-        self.calc_view.setText(calc_text)
+        self.update_calculations(root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_width, foam_height, foam_depth, airfoil_type, num_points, original_root_thickness, original_tip_thickness, desired_root_thickness, desired_tip_thickness)
+
         self.status_label.setText("G-code generated successfully")
         # Update airfoil views
         self.update_airfoil_views()

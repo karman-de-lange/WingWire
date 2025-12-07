@@ -1,11 +1,11 @@
 {
   "airfoil_type": "File-based",
   "naca_code": "2412",
-  "selected_dat": "k3.dat",
+  "selected_dat": "C:/Development/FoamCutter/clark_y.dat",
   "feedrate": "200.0",
   "clearance": "5.0",
   "wire_length": "15.0",
-  "root_chord": "200.0",
+  "root_chord": "200.",
   "tip_chord": "150.0",
   "root_thickness_change": "0.0",
   "tip_thickness_change": "0.0",
