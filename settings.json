@@ -4,8 +4,8 @@
   "selected_dat": "C:/Development/FoamCutter/clark_y.dat",
   "feedrate": "200.0",
   "wire_length": "900.0",
-  "root_chord": "200.0",
-  "tip_chord": "150.0",
+  "root_chord": "100",
+  "tip_chord": "100",
   "root_thickness_change": "0.0",
   "tip_thickness_change": "0.0",
   "span_length": "600.0",
@@ -17,5 +17,8 @@
   "offset_y": "10.0",
   "offset_z": "10.0",
   "offset_a": "10.0",
-  "current_project_path": ""
+  "kerf": "1.7",
+  "kerf_units": "mm",
+  "kerf_enable": true,
+  "current_project_path": "C:\\Development\\FoamCutter\\projects\\test.json"
 }

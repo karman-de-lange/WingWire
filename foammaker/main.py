@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from PySide6 import QtWidgets, QtCore, QtGui
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
-                                  QHBoxLayout, QPushButton, QLabel, QLineEdit, QTextEdit, QFileDialog, QSplitter, QGroupBox, QFormLayout, QStyle, QTabWidget, QInputDialog, QScrollArea, QMessageBox)
+                                   QHBoxLayout, QPushButton, QLabel, QLineEdit, QTextEdit, QFileDialog, QSplitter, QGroupBox, QFormLayout, QStyle, QTabWidget, QInputDialog, QScrollArea, QMessageBox, QCheckBox)
 from PySide6.QtGui import QAction
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QIcon, QPainter, QPixmap, QFont
@@ -29,6 +29,8 @@ class MainWindow(QMainWindow):
         central = QWidget()
         self.setCentralWidget(central)
         self.v = QVBoxLayout(central)
+
+        self.current_project_path = None
 
         self.create_menu_bar()
         self.create_toolbar()
@@ -101,6 +103,21 @@ class MainWindow(QMainWindow):
         right_form.addRow("Wire Length (mm):", self.wire_l_input)
         self.num_points_input = QLineEdit(str(config.DEFAULT_NUM_POINTS))
         right_form.addRow("Number of Points:", self.num_points_input)
+        self.kerf_input = QLineEdit(str(config.DEFAULT_KERF))
+        self.kerf_input.setToolTip("Width of material removed by cutting tool. Used to offset paths inward for accurate dimensions.")
+        self.kerf_units = QComboBox()
+        self.kerf_units.addItems(["mm", "inches"])
+        self.kerf_units.setCurrentText(config.DEFAULT_KERF_UNITS)
+        self.kerf_units.setToolTip("Units for kerf value")
+        kerf_layout = QHBoxLayout()
+        kerf_layout.addWidget(self.kerf_input)
+        kerf_layout.addWidget(self.kerf_units)
+        kerf_layout.addStretch()
+        right_form.addRow("Kerf Width:", kerf_layout)
+        self.kerf_enable = QCheckBox("Enable Kerf Compensation")
+        self.kerf_enable.setChecked(True)
+        self.kerf_enable.stateChanged.connect(self.on_kerf_enable_changed)
+        right_form.addRow(self.kerf_enable)
         cutting_hbox.addLayout(right_form)
         cutting_layout.addWidget(cutting_group)
         tab_widget.addTab(cutting_tab, "Cutting Parameters")
@@ -208,6 +225,8 @@ class MainWindow(QMainWindow):
         self.foam_height_input.textChanged.connect(self.debounce_on_airfoil)
         self.foam_depth_input.textChanged.connect(self.debounce_on_airfoil)
         self.num_points_input.textChanged.connect(self.debounce_on_airfoil)
+        self.kerf_input.textChanged.connect(self.debounce_on_airfoil)
+        self.kerf_units.currentTextChanged.connect(self.debounce_on_airfoil)
         self.offset_x_input.textChanged.connect(self.debounce_on_airfoil)
         self.offset_y_input.textChanged.connect(self.debounce_on_airfoil)
         self.offset_z_input.textChanged.connect(self.debounce_on_airfoil)
@@ -392,6 +411,11 @@ class MainWindow(QMainWindow):
     def debounce_on_airfoil(self):
         self.debounce_timer.start(500)
 
+    def on_kerf_enable_changed(self, state):
+        self.kerf_input.setEnabled(state == 2)  # 2 is checked
+        self.kerf_units.setEnabled(state == 2)
+        self.debounce_on_airfoil()
+
     def on_airfoil_type_changed(self, text):
         self.status_label.setText(f"Switched to {text} airfoil type")
 
@@ -535,7 +559,21 @@ class MainWindow(QMainWindow):
             offset_a = float(self.offset_a_input.text())
         except Exception:
             offset_a = config.FALLBACK_OFFSET_A
-        return feed, root_w, root_h_percent, tip_w, tip_h_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a
+        if self.kerf_enable.isChecked():
+            try:
+                kerf = float(self.kerf_input.text())
+                if kerf < 0:
+                    raise ValueError("Kerf must be non-negative")
+                if kerf > 10.0:  # in mm
+                    raise ValueError("Kerf too large (>10mm)")
+                units = self.kerf_units.currentText()
+                if units == "inches":
+                    kerf *= 25.4
+            except Exception:
+                kerf = config.FALLBACK_KERF
+        else:
+            kerf = 0.0
+        return feed, root_w, root_h_percent, tip_w, tip_h_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, kerf
 
     def on_select_dat(self):
         p, _ = QFileDialog.getOpenFileName(self, "Select Airfoil .dat File", str(Path.cwd()), "DAT files (*.dat);;All files (*)")
@@ -547,7 +585,7 @@ class MainWindow(QMainWindow):
             # Auto-generate G-code when file is selected
             self.on_airfoil()
 
-    def generate_gcode(self, feed, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, airfoil_type, naca_code, dat_path):
+    def generate_gcode(self, feed, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, kerf, airfoil_type, naca_code, dat_path):
         try:
             if naca_code:
                 upper, lower = gcodegen.get_naca_airfoil(naca_code, num_points=num_points)
@@ -569,22 +607,22 @@ class MainWindow(QMainWindow):
 
         # Generate G-code for tapered airfoil wing
         g = gcodegen.tapered_airfoil(root_chord, desired_root_thickness, tip_chord, desired_tip_thickness, length, foam_thickness,
-                                         feedrate=feed, wire_length=wire_l,
-                                         dat_path=dat_path, naca_code=naca_code, num_points=num_points,
-                                         offset_x=offset_x, offset_y=offset_y, offset_z=offset_z, offset_a=offset_a)
+                                          feedrate=feed, wire_length=wire_l,
+                                          dat_path=dat_path, naca_code=naca_code, num_points=num_points,
+                                          offset_x=offset_x, offset_y=offset_y, offset_z=offset_z, offset_a=offset_a, kerf=kerf)
         return g, original_root_thickness, original_tip_thickness, desired_root_thickness, desired_tip_thickness
 
-    def update_calculations(self, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_width, foam_height, foam_depth, airfoil_type, num_points, original_root_thickness, original_tip_thickness, desired_root_thickness, desired_tip_thickness):
+    def update_calculations(self, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_width, foam_height, foam_depth, airfoil_type, num_points, original_root_thickness, original_tip_thickness, desired_root_thickness, desired_tip_thickness, kerf):
         # display calculations
         calc_text = f"Root Chord: {root_chord}mm, Original Thickness: {original_root_thickness:.1f}mm, Change: {root_percent:.1f}%, Final: {desired_root_thickness:.1f}mm\n" \
                     f"Tip Chord: {tip_chord}mm, Original Thickness: {original_tip_thickness:.1f}mm, Change: {tip_percent:.1f}%, Final: {desired_tip_thickness:.1f}mm\n" \
                     f"Span: {length}mm, Wire Length: {wire_l}mm\n" \
                     f"Foam Block: {foam_width}x{foam_height}x{foam_depth} mm\n" \
-                    f"Airfoil: {airfoil_type}, Points: {num_points}"
+                    f"Airfoil: {airfoil_type}, Points: {num_points}, Kerf: {kerf:.3f}mm"
         self.calc_view.setText(calc_text)
 
     def on_airfoil(self):
-        feed, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a = self._params()
+        feed, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, kerf = self._params()
         # Clear previous G-code
         self.gcode_view.clear()
 
@@ -598,7 +636,7 @@ class MainWindow(QMainWindow):
             dat_path = self.file_input.text().strip() or self.selected_dat
 
         g, original_root_thickness, original_tip_thickness, desired_root_thickness, desired_tip_thickness = self.generate_gcode(
-            feed, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, airfoil_type, naca_code, dat_path
+            feed, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, kerf, airfoil_type, naca_code, dat_path
         )
 
         # Adjust G-code to avoid rapid moves through the foam block
@@ -614,7 +652,7 @@ class MainWindow(QMainWindow):
         self.foam_depth = foam_depth
         self.plotter.update_foam_dims(foam_width, foam_height, foam_depth)
 
-        self.update_calculations(root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_width, foam_height, foam_depth, airfoil_type, num_points, original_root_thickness, original_tip_thickness, desired_root_thickness, desired_tip_thickness)
+        self.update_calculations(root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_width, foam_height, foam_depth, airfoil_type, num_points, original_root_thickness, original_tip_thickness, desired_root_thickness, desired_tip_thickness, kerf)
 
         self.status_label.setText("G-code generated successfully")
         # Update airfoil views
@@ -641,7 +679,7 @@ class MainWindow(QMainWindow):
 
     def on_visualize(self):
         try:
-            feed, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a = self._params()
+            feed, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, kerf = self._params()
             # Get points for root and tip airfoils
             airfoil_type = self.airfoil_type.currentText()
             naca_code = None
@@ -759,6 +797,9 @@ class MainWindow(QMainWindow):
                 "offset_y": self.offset_y_input.text(),
                 "offset_z": self.offset_z_input.text(),
                 "offset_a": self.offset_a_input.text(),
+                "kerf": self.kerf_input.text(),
+                "kerf_units": self.kerf_units.currentText(),
+                "kerf_enable": self.kerf_enable.isChecked(),
                 "current_project_path": self.settings_manager.get_current_project_path() or ""
             }
             self.settings_manager.save_settings(settings)
@@ -789,10 +830,14 @@ class MainWindow(QMainWindow):
             self.offset_y_input.setText(settings.get("offset_y", str(config.DEFAULT_OFFSET_Y)))
             self.offset_z_input.setText(settings.get("offset_z", str(config.DEFAULT_OFFSET_Z)))
             self.offset_a_input.setText(settings.get("offset_a", str(config.DEFAULT_OFFSET_A)))
+            self.kerf_input.setText(settings.get("kerf", str(config.DEFAULT_KERF)))
+            self.kerf_units.setCurrentText(settings.get("kerf_units", config.DEFAULT_KERF_UNITS))
+            self.kerf_enable.setChecked(settings.get("kerf_enable", True))
             # Update airfoil type to refresh UI
             self.on_airfoil_type_changed(self.airfoil_type.currentText())
             # Load current project if exists
             current_project_path = self.settings_manager.get_current_project_path()
+            self.current_project_path = current_project_path
             if current_project_path:
                 self.load_project_from_path(current_project_path)
             self.status_label.setText("Settings loaded")
@@ -871,9 +916,13 @@ class MainWindow(QMainWindow):
                 "offset_x": self.offset_x_input.text(),
                 "offset_y": self.offset_y_input.text(),
                 "offset_z": self.offset_z_input.text(),
-                "offset_a": self.offset_a_input.text()
+                "offset_a": self.offset_a_input.text(),
+                "kerf": self.kerf_input.text(),
+                "kerf_units": self.kerf_units.currentText(),
+                "kerf_enable": self.kerf_enable.isChecked()
             }
             self.settings_manager.save_project(settings, project_name)
+            self.current_project_path = path
             self.status_label.setText(f"Project saved to {project_name}")
         except Exception as e:
             self.status_label.setText(f"Error saving project: {e}")
@@ -913,6 +962,7 @@ class MainWindow(QMainWindow):
     def load_project_from_path(self, path):
         """Load project from path without prompting"""
         try:
+            self.current_project_path = path
             project_name = Path(path).stem
             settings = self.settings_manager.load_project(project_name)
             # Apply settings
@@ -943,6 +993,9 @@ class MainWindow(QMainWindow):
             self.offset_y_input.setText(settings.get("offset_y", str(config.DEFAULT_OFFSET_Y)))
             self.offset_z_input.setText(settings.get("offset_z", str(config.DEFAULT_OFFSET_Z)))
             self.offset_a_input.setText(settings.get("offset_a", str(config.DEFAULT_OFFSET_A)))
+            self.kerf_input.setText(settings.get("kerf", str(config.DEFAULT_KERF)))
+            self.kerf_units.setCurrentText(settings.get("kerf_units", config.DEFAULT_KERF_UNITS))
+            self.kerf_enable.setChecked(settings.get("kerf_enable", True))
             # Update airfoil type and regenerate
             self.on_airfoil_type_changed(self.airfoil_type.currentText())
             self.status_label.setText(f"Project loaded from {project_name}")
@@ -965,16 +1018,21 @@ class MainWindow(QMainWindow):
     def on_generate_shape(self, shape_type):
         """Handle shape generation from menu with improved popup dialogs."""
         from PySide6.QtWidgets import QDialog, QVBoxLayout, QHBoxLayout, QLabel, QDialogButtonBox
-        
+
         dialog = QDialog(self)
         dialog.setWindowTitle(f"Generate {shape_type.title()}")
         dialog.setMinimumWidth(350)
         layout = QVBoxLayout(dialog)
-        
+
         feed_label = QLabel(f"Feedrate (mm/min):")
         feed_input = QLineEdit(str(self.feed_input.text()))
         layout.addWidget(feed_label)
         layout.addWidget(feed_input)
+
+        kerf_label = QLabel("Kerf Width (mm):")
+        kerf_input = QLineEdit(str(self.kerf_input.text()))
+        layout.addWidget(kerf_label)
+        layout.addWidget(kerf_input)
         
         if shape_type == 'line':
             layout.addWidget(QLabel("Line Length (mm):"))
@@ -988,10 +1046,11 @@ class MainWindow(QMainWindow):
             if dialog.exec() == QDialog.DialogCode.Accepted:
                 try:
                     feed = float(feed_input.text())
+                    kerf = float(kerf_input.text())
                     length = float(length_input.text())
-                    self.generate_line_gcode(length, feed)
+                    self.generate_line_gcode(length, feed, kerf)
                 except ValueError:
-                    self.status_label.setText("Invalid length or feedrate value")
+                    self.status_label.setText("Invalid length, feedrate, or kerf value")
                     
         elif shape_type == 'circle':
             layout.addWidget(QLabel("Circle Diameter (mm):"))
@@ -1005,10 +1064,11 @@ class MainWindow(QMainWindow):
             if dialog.exec() == QDialog.DialogCode.Accepted:
                 try:
                     feed = float(feed_input.text())
+                    kerf = float(kerf_input.text())
                     diameter = float(diameter_input.text())
-                    self.generate_circle_gcode(diameter, feed)
+                    self.generate_circle_gcode(diameter, feed, kerf)
                 except ValueError:
-                    self.status_label.setText("Invalid diameter or feedrate value")
+                    self.status_label.setText("Invalid diameter, feedrate, or kerf value")
                     
         elif shape_type == 'rectangle':
             layout.addWidget(QLabel("Width (mm):"))
@@ -1025,37 +1085,38 @@ class MainWindow(QMainWindow):
             if dialog.exec() == QDialog.DialogCode.Accepted:
                 try:
                     feed = float(feed_input.text())
+                    kerf = float(kerf_input.text())
                     width = float(width_input.text())
                     height = float(height_input.text())
-                    self.generate_rectangle_gcode(width, height, feed)
+                    self.generate_rectangle_gcode(width, height, feed, kerf)
                 except ValueError:
-                    self.status_label.setText("Invalid dimensions or feedrate")
+                    self.status_label.setText("Invalid dimensions, feedrate, or kerf")
 
-    def generate_line_gcode(self, length, feedrate):
+    def generate_line_gcode(self, length, feedrate, kerf):
         """Generate G-code for straight line of given length."""
         from . import gcodegen
-        gcode = gcodegen.line(length, feedrate=feedrate)
+        gcode = gcodegen.line(length, feedrate=feedrate, kerf=kerf)
         gcode = gcodegen.adjust_gcode_for_block_safety(gcode, self.foam_width, self.foam_height, self.foam_depth, feedrate)
         self.gcode_view.setPlainText(gcode)
-        self.status_label.setText(f"Line G-code generated (length: {length}mm, feed: {feedrate}mm/min)")
+        self.status_label.setText(f"Line G-code generated (length: {length}mm, feed: {feedrate}mm/min, kerf: {kerf}mm)")
         self.update_airfoil_views()
 
-    def generate_circle_gcode(self, diameter, feedrate):
+    def generate_circle_gcode(self, diameter, feedrate, kerf):
         """Generate G-code for circle of given diameter."""
         from . import gcodegen
-        gcode = gcodegen.circle(diameter, feedrate=feedrate)
+        gcode = gcodegen.circle(diameter, feedrate=feedrate, kerf=kerf)
         gcode = gcodegen.adjust_gcode_for_block_safety(gcode, self.foam_width, self.foam_height, self.foam_depth, feedrate)
         self.gcode_view.setPlainText(gcode)
-        self.status_label.setText(f"Circle G-code generated (diameter: {diameter}mm, feed: {feedrate}mm/min)")
+        self.status_label.setText(f"Circle G-code generated (diameter: {diameter}mm, feed: {feedrate}mm/min, kerf: {kerf}mm)")
         self.update_airfoil_views()
 
-    def generate_rectangle_gcode(self, width, height, feedrate):
+    def generate_rectangle_gcode(self, width, height, feedrate, kerf):
         """Generate G-code for rectangle of given dimensions."""
         from . import gcodegen
-        gcode = gcodegen.rectangle(width, height, feedrate=feedrate)
+        gcode = gcodegen.rectangle(width, height, feedrate=feedrate, kerf=kerf)
         gcode = gcodegen.adjust_gcode_for_block_safety(gcode, self.foam_width, self.foam_height, self.foam_depth, feedrate)
         self.gcode_view.setPlainText(gcode)
-        self.status_label.setText(f"Rectangle G-code generated ({width}x{height}mm, feed: {feedrate}mm/min)")
+        self.status_label.setText(f"Rectangle G-code generated ({width}x{height}mm, feed: {feedrate}mm/min, kerf: {kerf}mm)")
         self.update_airfoil_views()
 
 

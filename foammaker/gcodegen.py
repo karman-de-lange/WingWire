@@ -7,6 +7,59 @@ from . import config
 Point = Tuple[float, float]
 
 
+def offset_points(points: List[Point], offset_distance: float, closed: bool = True) -> List[Point]:
+    """Offset a list of points inward by offset_distance. Assumes counterclockwise winding for closed shapes."""
+    if not points or offset_distance == 0:
+        return points
+    n = len(points)
+    if n < 3 and closed:
+        return points  # Can't offset with less than 3 points
+    offset_points = []
+    for i in range(n):
+        prev_i = (i - 1) % n if closed else max(0, i - 1)
+        next_i = (i + 1) % n if closed else min(n - 1, i + 1)
+        prev = points[prev_i]
+        curr = points[i]
+        next_p = points[next_i]
+        
+        # Vector from prev to curr
+        v1x = curr[0] - prev[0]
+        v1y = curr[1] - prev[1]
+        # Vector from curr to next
+        v2x = next_p[0] - curr[0]
+        v2y = next_p[1] - curr[1]
+        
+        # Perpendicular to v1 (rotate 90 degrees counterclockwise for inward offset)
+        p1x = -v1y
+        p1y = v1x
+        # Normalize
+        len1 = (p1x**2 + p1y**2)**0.5
+        if len1 > 0:
+            p1x /= len1
+            p1y /= len1
+        
+        # Perpendicular to v2
+        p2x = -v2y
+        p2y = v2x
+        len2 = (p2x**2 + p2y**2)**0.5
+        if len2 > 0:
+            p2x /= len2
+            p2y /= len2
+        
+        # Average perpendicular
+        px = (p1x + p2x) / 2
+        py = (p1y + p2y) / 2
+        len_p = (px**2 + py**2)**0.5
+        if len_p > 0:
+            px /= len_p
+            py /= len_p
+        
+        # Offset inward (for counterclockwise, inward is in direction of perpendicular)
+        offset_points.append((curr[0] + px * offset_distance, curr[1] + py * offset_distance))
+    
+    return offset_points
+
+
 def load_airfoil_from_dat(path: str) -> tuple[List[Tuple[float, float]], List[Tuple[float, float]]]:
     """Load airfoil coordinates from a .dat file.
     Assumes format: first line name, then x y pairs.
@@ -139,7 +192,7 @@ def footer() -> List[str]:
     ]
 
 
-def _format_move(x: float = None, y: float = None, z: float = None, a: float = None, f: float = None) -> str:
+def _format_move(x: float = None, y: float = None, z: float = None, a: float = None, f: float = None, foam_width: float = config.DEFAULT_FOAM_WIDTH, foam_height: float = config.DEFAULT_FOAM_HEIGHT, foam_depth: float = config.DEFAULT_FOAM_DEPTH, current_x: float = 0.0, current_y: float = 0.0, current_z: float = 0.0, current_a: float = 0.0) -> str:
     parts = []
     if x is not None:
         parts.append(f"X{x:.4f}")
@@ -149,15 +202,27 @@ def _format_move(x: float = None, y: float = None, z: float = None, a: float = N
         parts.append(f"Z{z:.4f}")
     if a is not None:
         parts.append(f"A{a:.4f}")
-    if f is not None:
-        parts.append(f"F{f:.1f}")
-    cmd = "G0 " if f is None else "G1 "
+    # Determine start and end positions
+    start = (current_x, current_y, current_z, current_a)
+    end_x = x if x is not None else current_x
+    end_y = y if y is not None else current_y
+    end_z = z if z is not None else current_z
+    end_a = a if a is not None else current_a
+    end = (end_x, end_y, end_z, end_a)
+    box_min = (0.0, 0.0, 0.0, 0.0)
+    box_max = (foam_width, foam_height, foam_depth, foam_width)
+    if line_intersects_box(start, end, box_min, box_max):
+        cmd = "G1 "
+        if f is not None:
+            parts.append(f"F{f:.1f}")
+    else:
+        cmd = "G0 "
     return cmd + " ".join(parts) if parts else ""
 
 
 
 
-def tapered_airfoil(root_chord: float, root_thickness: float, tip_chord: float, tip_thickness: float, length: float, foam_height: float, feedrate: float = config.TAPERED_FEEDRATE, wire_length: float = config.TAPERED_WIRE_LENGTH, dat_path: str = None, naca_code: str = None, num_points: int = 100, offset_x: float = 0.0, offset_y: float = 0.0, offset_z: float = 0.0, offset_a: float = 0.0) -> str:
+def tapered_airfoil(root_chord: float, root_thickness: float, tip_chord: float, tip_thickness: float, length: float, foam_height: float, feedrate: float = config.TAPERED_FEEDRATE, wire_length: float = config.TAPERED_WIRE_LENGTH, dat_path: str = None, naca_code: str = None, num_points: int = 100, offset_x: float = 0.0, offset_y: float = 0.0, offset_z: float = 0.0, offset_a: float = 0.0, kerf: float = 0.0, foam_width: float = config.DEFAULT_FOAM_WIDTH, foam_depth: float = config.DEFAULT_FOAM_DEPTH) -> str:
     """Generate G-code for tapered airfoil wing by cutting the wing outline."""
     # Assume root_points and tip_points are lists of (x, y) for root/tip
     # Interpolate/combine them into paired moves (existing logic)
@@ -179,37 +244,70 @@ def tapered_airfoil(root_chord: float, root_thickness: float, tip_chord: float, 
     # Get root and tip points
     root_points = get_airfoil_points(root_chord, root_thickness, upper, lower, is_naca)
     tip_points = get_airfoil_points(tip_chord, tip_thickness, upper, lower, is_naca)
-     
+
+    # Apply kerf compensation (offset outward by kerf/2)
+    if kerf > 0:
+        root_points = offset_points(root_points, kerf / 2, closed=True)
+        tip_points = offset_points(tip_points, kerf / 2, closed=True)
+
     # Apply repositioning offsets
     root_points = [(x + offset_x, y + offset_y) for x, y in root_points]
     tip_points = [(a + offset_a, z + offset_z) for a, z in tip_points]
 
-    # Foam block thickness is passed as parameter
+    # Initialize current position
+    current_x = 0.0
+    current_y = 0.0
+    current_z = 0.0
+    current_a = 0.0
 
     # Move to start
     x0, y0 = root_points[0]
     a0, z0 = tip_points[0]
 
     # Go to zero first
-    lines.append("G0 X0.0000 Y0.0000 Z0.0000 A0.0000")
+    lines.append(_format_move(x=0, y=0, z=0, a=0, foam_width=foam_width, foam_depth=foam_depth, current_x=current_x, current_y=current_y, current_z=current_z, current_a=current_a))
+    current_x = 0
+    current_y = 0
+    current_z = 0
+    current_a = 0
 
     # Move up to the same level as profile start
-    lines.append(_format_move(x=0, y=y0, z=z0, a=0))
+    lines.append(_format_move(x=0, y=y0, z=z0, a=0, foam_width=foam_width, foam_depth=foam_depth, current_x=current_x, current_y=current_y, current_z=current_z, current_a=current_a))
+    current_x = 0
+    current_y = y0
+    current_z = z0
+    current_a = 0
 
-    # Move to profile  start position 
-    lines.append(_format_move(x=x0, y=y0, z=z0, a=a0))
+    # Move to profile start position
+    lines.append(_format_move(x=x0, y=y0, z=z0, a=a0, foam_width=foam_width, foam_depth=foam_depth, current_x=current_x, current_y=current_y, current_z=current_z, current_a=current_a))
+    current_x = x0
+    current_y = y0
+    current_z = z0
+    current_a = a0
 
-     
+
     # Cut contour
     for i, (x, y) in enumerate(root_points[1:], 1):
         a, z = tip_points[i]
-        lines.append(_format_move(x=x, y=y, z=z, a=a, f=feedrate))
-    
-    
+        lines.append(_format_move(x=x, y=y, z=z, a=a, f=feedrate, foam_width=foam_width, foam_depth=foam_depth, current_x=current_x, current_y=current_y, current_z=current_z, current_a=current_a))
+        current_x = x
+        current_y = y
+        current_z = z
+        current_a = a
+
+
     # Close the loop back to starting TE point (tiny vertical cut at TE)
-    lines.append(_format_move(x=x0, y=y0, z=z0, a=a0, f=feedrate))
-    #Move back to edge of block  via orginal cut
-    lines.append(_format_move(x=0, y=y0, z=z0, a=0))
+    lines.append(_format_move(x=x0, y=y0, z=z0, a=a0, f=feedrate, foam_width=foam_width, foam_depth=foam_depth, current_x=current_x, current_y=current_y, current_z=current_z, current_a=current_a))
+    current_x = x0
+    current_y = y0
+    current_z = z0
+    current_a = a0
+    #Move back to edge of block via original cut
+    lines.append(_format_move(x=0, y=y0, z=z0, a=0, foam_width=foam_width, foam_depth=foam_depth, current_x=current_x, current_y=current_y, current_z=current_z, current_a=current_a))
+    current_x = 0
+    current_y = y0
+    current_z = z0
+    current_a = 0
 
      
 
@@ -316,19 +414,21 @@ def parse_gcode_moves(gcode: str) -> List[dict]:
 #   Pass root_chord, tip_chord, root_thickness, tip_thickness as params if needed for taper.
 # WARNING: Do NOT default Z to 0 for varying-thickness shapes like circle—use Z=y or scaled y to avoid flattening tip profile.
 
-def line(length: float, feedrate: float = config.POLYLINE_FEEDRATE) -> str:
+def line(length: float, feedrate: float = config.POLYLINE_FEEDRATE, kerf: float = 0.0) -> str:
     """Generate G-code for straight horizontal line of given length."""
+    # For kerf compensation, reduce length by kerf (since it's the width removed)
+    effective_length = max(0, length - kerf)
     lines = header(feedrate=feedrate)
-    lines.append(f"(Straight Line: length={length:.1f}mm)")
+    lines.append(f"(Straight Line: length={length:.1f}mm, kerf={kerf:.3f}mm, effective={effective_length:.3f}mm)")
     lines.append("G0 X0.000 Y0.000 Z0.000 A0.000")
     lines.append("G1 Z5.000 A0.000")
-    lines.append(f"G1 X{length:.3f} Y0.000 Z0.000 A{length:.3f} F{feedrate:.1f}")
+    lines.append(f"G1 X{effective_length:.3f} Y0.000 Z0.000 A{effective_length:.3f} F{feedrate:.1f}")
     lines.append("G0 Z5.000")
     lines += footer()
     return "\n".join(lines) + "\n"
 
 
-def circle(diameter: float, num_points: int = 64, feedrate: float = config.POLYLINE_FEEDRATE) -> str:
+def circle(diameter: float, num_points: int = 64, feedrate: float = config.POLYLINE_FEEDRATE, kerf: float = 0.0) -> str:
     """Generate G-code for circle of given diameter."""
     radius = diameter / 2
     points = []
@@ -337,8 +437,11 @@ def circle(diameter: float, num_points: int = 64, feedrate: float = config.POLYL
         x = radius + radius * np.cos(angle)
         y = radius + radius * np.sin(angle)
         points.append((x, y))
+    # Apply kerf compensation
+    if kerf > 0:
+        points = offset_points(points, kerf / 2, closed=True)
     lines = header(feedrate=feedrate)
-    lines.append(f"(Circle: diameter={diameter:.1f}mm, {num_points} points)")
+    lines.append(f"(Circle: diameter={diameter:.1f}mm, {num_points} points, kerf={kerf:.3f}mm)")
     center_y = radius
     start_x = 0
     start_y = center_y
@@ -355,7 +458,7 @@ def circle(diameter: float, num_points: int = 64, feedrate: float = config.POLYL
     return "\n".join(lines) + "\n"
 
 
-def rectangle(width: float, height: float, feedrate: float = config.POLYLINE_FEEDRATE) -> str:
+def rectangle(width: float, height: float, feedrate: float = config.POLYLINE_FEEDRATE, kerf: float = 0.0) -> str:
     """Generate G-code for rectangle of given width and height."""
     points = [
         (0.0, 0.0),
@@ -364,8 +467,11 @@ def rectangle(width: float, height: float, feedrate: float = config.POLYLINE_FEE
         (0.0, height),
         (0.0, 0.0)  # Close loop
     ]
+    # Apply kerf compensation
+    if kerf > 0:
+        points = offset_points(points, kerf / 2, closed=True)
     lines = header(feedrate=feedrate)
-    lines.append(f"(Rectangle: {width:.1f}x{height:.1f}mm)")
+    lines.append(f"(Rectangle: {width:.1f}x{height:.1f}mm, kerf={kerf:.3f}mm)")
     x0, y0 = points[0]
     lines.append(f"G0 X{x0:.3f} Y{y0:.3f} Z5.000 A{x0:.3f}")
     lines.append(f"G1 Z0.000 A{x0:.3f} F{feedrate:.1f}")
