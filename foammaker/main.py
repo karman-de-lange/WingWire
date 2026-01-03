@@ -601,6 +601,9 @@ class MainWindow(QMainWindow):
             feed, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, airfoil_type, naca_code, dat_path
         )
 
+        # Adjust G-code to avoid rapid moves through the foam block
+        g = gcodegen.adjust_gcode_for_block_safety(g, foam_width, foam_height, foam_depth, feed)
+
         # Temporarily disconnect to avoid triggering update_airfoil_views on setPlainText
         self.gcode_view.textChanged.disconnect(self.update_airfoil_views)
         self.gcode_view.setPlainText(g)
@@ -1032,6 +1035,7 @@ class MainWindow(QMainWindow):
         """Generate G-code for straight line of given length."""
         from . import gcodegen
         gcode = gcodegen.line(length, feedrate=feedrate)
+        gcode = gcodegen.adjust_gcode_for_block_safety(gcode, self.foam_width, self.foam_height, self.foam_depth, feedrate)
         self.gcode_view.setPlainText(gcode)
         self.status_label.setText(f"Line G-code generated (length: {length}mm, feed: {feedrate}mm/min)")
         self.update_airfoil_views()
@@ -1040,6 +1044,7 @@ class MainWindow(QMainWindow):
         """Generate G-code for circle of given diameter."""
         from . import gcodegen
         gcode = gcodegen.circle(diameter, feedrate=feedrate)
+        gcode = gcodegen.adjust_gcode_for_block_safety(gcode, self.foam_width, self.foam_height, self.foam_depth, feedrate)
         self.gcode_view.setPlainText(gcode)
         self.status_label.setText(f"Circle G-code generated (diameter: {diameter}mm, feed: {feedrate}mm/min)")
         self.update_airfoil_views()
@@ -1048,6 +1053,7 @@ class MainWindow(QMainWindow):
         """Generate G-code for rectangle of given dimensions."""
         from . import gcodegen
         gcode = gcodegen.rectangle(width, height, feedrate=feedrate)
+        gcode = gcodegen.adjust_gcode_for_block_safety(gcode, self.foam_width, self.foam_height, self.foam_depth, feedrate)
         self.gcode_view.setPlainText(gcode)
         self.status_label.setText(f"Rectangle G-code generated ({width}x{height}mm, feed: {feedrate}mm/min)")
         self.update_airfoil_views()

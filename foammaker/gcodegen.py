@@ -179,9 +179,7 @@ def tapered_airfoil(root_chord: float, root_thickness: float, tip_chord: float, 
     # Get root and tip points
     root_points = get_airfoil_points(root_chord, root_thickness, upper, lower, is_naca)
     tip_points = get_airfoil_points(tip_chord, tip_thickness, upper, lower, is_naca)
-    shift_x = 0  # Align trailing edges after flip
-    tip_points = [(x + shift_x, z) for x, z in tip_points]
-
+     
     # Apply repositioning offsets
     root_points = [(x + offset_x, y + offset_y) for x, y in root_points]
     tip_points = [(a + offset_a, z + offset_z) for a, z in tip_points]
@@ -195,6 +193,9 @@ def tapered_airfoil(root_chord: float, root_thickness: float, tip_chord: float, 
     # Go to zero first
     lines.append("G0 X0.0000 Y0.0000 Z0.0000 A0.0000")
 
+    # Move up to the same level as profile start
+    lines.append(_format_move(x=0, y=y0, z=z0, a=0))
+
     # Move to profile  start position 
     lines.append(_format_move(x=x0, y=y0, z=z0, a=a0))
 
@@ -203,9 +204,12 @@ def tapered_airfoil(root_chord: float, root_thickness: float, tip_chord: float, 
     for i, (x, y) in enumerate(root_points[1:], 1):
         a, z = tip_points[i]
         lines.append(_format_move(x=x, y=y, z=z, a=a, f=feedrate))
-
+    
+    
     # Close the loop back to starting TE point (tiny vertical cut at TE)
     lines.append(_format_move(x=x0, y=y0, z=z0, a=a0, f=feedrate))
+    #Move back to edge of block  via orginal cut
+    lines.append(_format_move(x=0, y=y0, z=z0, a=0))
 
      
 
@@ -370,3 +374,82 @@ def rectangle(width: float, height: float, feedrate: float = config.POLYLINE_FEE
     lines.append("G0 Z5.000")
     lines += footer()
     return "\n".join(lines) + "\n"
+
+
+def line_intersects_box(start: Tuple[float, float, float, float], end: Tuple[float, float, float, float], box_min: Tuple[float, float, float, float], box_max: Tuple[float, float, float, float]) -> bool:
+    """Check if line segment from start to end intersects the axis-aligned box defined by box_min and box_max."""
+    sx, sy, sz, sa = start
+    ex, ey, ez, ea = end
+    bx_min, by_min, bz_min, ba_min = box_min
+    bx_max, by_max, bz_max, ba_max = box_max
+
+    def check_dim(s: float, e: float, b_min: float, b_max: float) -> Tuple[float, float]:
+        if s == e:
+            if s < b_min or s > b_max:
+                return 1.0, 0.0  # No intersection
+            else:
+                return 0.0, 1.0  # Entire segment in range
+        t1 = (b_min - s) / (e - s)
+        t2 = (b_max - s) / (e - s)
+        t_min = min(t1, t2)
+        t_max = max(t1, t2)
+        return t_min, t_max
+
+    tx_min, tx_max = check_dim(sx, ex, bx_min, bx_max)
+    ty_min, ty_max = check_dim(sy, ey, by_min, by_max)
+    tz_min, tz_max = check_dim(sz, ez, bz_min, bz_max)
+    ta_min, ta_max = check_dim(sa, ea, ba_min, ba_max)
+
+    t_min = max(tx_min, ty_min, tz_min, ta_min)
+    t_max = min(tx_max, ty_max, tz_max, ta_max)
+
+    return t_min <= t_max and t_min <= 1.0 and t_max >= 0.0
+
+
+def adjust_gcode_for_block_safety(gcode: str, foam_width: float, foam_height: float, foam_depth: float, feedrate: float) -> str:
+    """Adjust G-code to ensure no rapid moves (G0) pass through the foam block.
+    If a G0 move intersects the block, change it to G1 with cutting feedrate."""
+    lines = gcode.split('\n')
+    adjusted_lines = []
+    current_x, current_y, current_z, current_a = 0.0, 0.0, 0.0, 0.0
+    box_min = (0.0, 0.0, 0.0, 0.0)
+    box_max = (foam_width, foam_height, foam_depth, foam_width)  # Assuming A is similar to X for simplicity
+
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith('(') or line.startswith(';') or line.startswith('G21') or line.startswith('G17') or line.startswith('G90') or line.startswith('M3') or line.startswith('M5'):
+            adjusted_lines.append(line)
+            continue
+
+        if line.startswith('G0') or line.startswith('G1'):
+            # Parse the move
+            move_type = 'G0' if line.startswith('G0') else 'G1'
+            x_match = re.search(r'X(-?\d+\.?\d*)', line)
+            y_match = re.search(r'Y(-?\d+\.?\d*)', line)
+            z_match = re.search(r'Z(-?\d+\.?\d*)', line)
+            a_match = re.search(r'A(-?\d+\.?\d*)', line)
+            f_match = re.search(r'F(-?\d+\.?\d*)', line)
+
+            new_x = current_x if not x_match else float(x_match.group(1))
+            new_y = current_y if not y_match else float(y_match.group(1))
+            new_z = current_z if not z_match else float(z_match.group(1))
+            new_a = current_a if not a_match else float(a_match.group(1))
+
+            start = (current_x, current_y, current_z, current_a)
+            end = (new_x, new_y, new_z, new_a)
+
+            if move_type == 'G0' and line_intersects_box(start, end, box_min, box_max):
+                # Change to G1 with feedrate
+                parts = line.replace('G0', 'G1').split()
+                if not any(p.startswith('F') for p in parts):
+                    parts.append(f"F{feedrate:.1f}")
+                adjusted_line = ' '.join(parts)
+                adjusted_lines.append(adjusted_line)
+            else:
+                adjusted_lines.append(line)
+
+            current_x, current_y, current_z, current_a = new_x, new_y, new_z, new_a
+        else:
+            adjusted_lines.append(line)
+
+    return '\n'.join(adjusted_lines) + '\n'
