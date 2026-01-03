@@ -380,6 +380,18 @@ class MainWindow(QMainWindow):
         simulate_action.triggered.connect(self.on_simulate)
         actions_menu.addAction(simulate_action)
 
+        # Shapes menu
+        shapes_menu = menubar.addMenu('Shapes')
+        line_action = QAction('Line', self)
+        line_action.triggered.connect(lambda: self.on_generate_shape('line'))
+        shapes_menu.addAction(line_action)
+        circle_action = QAction('Circle', self)
+        circle_action.triggered.connect(lambda: self.on_generate_shape('circle'))
+        shapes_menu.addAction(circle_action)
+        rect_action = QAction('Rectangle/Square', self)
+        rect_action.triggered.connect(lambda: self.on_generate_shape('rectangle'))
+        shapes_menu.addAction(rect_action)
+
     def debounce_on_airfoil(self):
         self.debounce_timer.start(500)
 
@@ -961,6 +973,99 @@ class MainWindow(QMainWindow):
         self.simulate_action.setToolTip("Simulate Cutting")
         self.simulate_action.setIcon(self.style().standardIcon(QStyle.SP_MediaPlay))
         self.status_label.setText("Simulation completed")
+
+    def on_generate_shape(self, shape_type):
+        """Handle shape generation from menu with improved popup dialogs."""
+        from PySide6.QtWidgets import QDialog, QVBoxLayout, QHBoxLayout, QLabel, QDialogButtonBox
+        
+        dialog = QDialog(self)
+        dialog.setWindowTitle(f"Generate {shape_type.title()}")
+        dialog.setMinimumWidth(350)
+        layout = QVBoxLayout(dialog)
+        
+        feed_label = QLabel(f"Feedrate (mm/min):")
+        feed_input = QLineEdit(str(self.feed_input.text()))
+        layout.addWidget(feed_label)
+        layout.addWidget(feed_input)
+        
+        if shape_type == 'line':
+            layout.addWidget(QLabel("Line Length (mm):"))
+            length_input = QLineEdit("100")
+            layout.addWidget(length_input)
+            button_box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+            button_box.accepted.connect(dialog.accept)
+            button_box.rejected.connect(dialog.reject)
+            layout.addWidget(button_box)
+            
+            if dialog.exec() == QDialog.DialogCode.Accepted:
+                try:
+                    feed = float(feed_input.text())
+                    length = float(length_input.text())
+                    self.generate_line_gcode(length, feed)
+                except ValueError:
+                    self.status_label.setText("Invalid length or feedrate value")
+                    
+        elif shape_type == 'circle':
+            layout.addWidget(QLabel("Circle Diameter (mm):"))
+            diameter_input = QLineEdit("100")
+            layout.addWidget(diameter_input)
+            button_box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+            button_box.accepted.connect(dialog.accept)
+            button_box.rejected.connect(dialog.reject)
+            layout.addWidget(button_box)
+            
+            if dialog.exec() == QDialog.DialogCode.Accepted:
+                try:
+                    feed = float(feed_input.text())
+                    diameter = float(diameter_input.text())
+                    self.generate_circle_gcode(diameter, feed)
+                except ValueError:
+                    self.status_label.setText("Invalid diameter or feedrate value")
+                    
+        elif shape_type == 'rectangle':
+            layout.addWidget(QLabel("Width (mm):"))
+            width_input = QLineEdit("100")
+            layout.addWidget(width_input)
+            layout.addWidget(QLabel("Height (mm):"))
+            height_input = QLineEdit("50")
+            layout.addWidget(height_input)
+            button_box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+            button_box.accepted.connect(dialog.accept)
+            button_box.rejected.connect(dialog.reject)
+            layout.addWidget(button_box)
+            
+            if dialog.exec() == QDialog.DialogCode.Accepted:
+                try:
+                    feed = float(feed_input.text())
+                    width = float(width_input.text())
+                    height = float(height_input.text())
+                    self.generate_rectangle_gcode(width, height, feed)
+                except ValueError:
+                    self.status_label.setText("Invalid dimensions or feedrate")
+
+    def generate_line_gcode(self, length, feedrate):
+        """Generate G-code for straight line of given length."""
+        from . import gcodegen
+        gcode = gcodegen.line(length, feedrate=feedrate)
+        self.gcode_view.setPlainText(gcode)
+        self.status_label.setText(f"Line G-code generated (length: {length}mm, feed: {feedrate}mm/min)")
+        self.update_airfoil_views()
+
+    def generate_circle_gcode(self, diameter, feedrate):
+        """Generate G-code for circle of given diameter."""
+        from . import gcodegen
+        gcode = gcodegen.circle(diameter, feedrate=feedrate)
+        self.gcode_view.setPlainText(gcode)
+        self.status_label.setText(f"Circle G-code generated (diameter: {diameter}mm, feed: {feedrate}mm/min)")
+        self.update_airfoil_views()
+
+    def generate_rectangle_gcode(self, width, height, feedrate):
+        """Generate G-code for rectangle of given dimensions."""
+        from . import gcodegen
+        gcode = gcodegen.rectangle(width, height, feedrate=feedrate)
+        self.gcode_view.setPlainText(gcode)
+        self.status_label.setText(f"Rectangle G-code generated ({width}x{height}mm, feed: {feedrate}mm/min)")
+        self.update_airfoil_views()
 
 
 def main():

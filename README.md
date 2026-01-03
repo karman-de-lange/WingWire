@@ -17,11 +17,11 @@ Common Parameters:
 ├── Feedrate (mm/min): 200
 ├── Clearance (mm): 5
 ├── Root Chord (mm): 200
-├── Root Thickness (%): 0
+├── Root Thickness Offset (%): 0 
 ├── Tip Chord (mm): 150
 ├── Tip Thickness offset (%): 0
-├── Length/Span (mm): 100
-├── Wire Length (mm): 15
+├── Length/Span (mm): 600
+├── Wire Length (mm): 1000
 └── Num Points: 100  ← Controls NACA resolution
 
 Dynamic Airfoil Inputs:
@@ -36,6 +36,11 @@ Dynamic Airfoil Inputs:
 4. Click **Visualize** to preview 3D wing surface
 5. Click **Airfoil** to generate G-code
 6. Click **Save G-code** to export
+
+## Simple Shapes (Test Cuts)
+- Line/Rectangle: Tip is flat (Z=0, no thickness variation) by default for straight extrusions.
+- Circle: Tip mirrors root (Z follows Y) for cylinders; use root/tip params for tapered cones.
+- When adding new shapes, always check if tip needs scaling (via tip_chord/root_chord for A, tip_thickness/root_thickness for Z) to avoid accidental flat profiles (Z=0).
 
 ## Airfoil Profiles
 - **Clark-Y**: Classic airfoil, loaded from `clark_y.dat`
@@ -63,7 +68,7 @@ G17 ; XY plane
 G90 ; absolute
 M3  ; spindle on
 
-(Airfoil: chord=200.0 thickness=20.0 span=0.0)
+
 ...
 M5  ; spindle off
 ```

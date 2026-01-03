@@ -159,6 +159,9 @@ def _format_move(x: float = None, y: float = None, z: float = None, a: float = N
 
 def tapered_airfoil(root_chord: float, root_thickness: float, tip_chord: float, tip_thickness: float, length: float, foam_height: float, feedrate: float = config.TAPERED_FEEDRATE, clearance: float = config.TAPERED_CLEARANCE, wire_length: float = config.TAPERED_WIRE_LENGTH, dat_path: str = None, naca_code: str = None, num_points: int = 100, offset_x: float = 0.0, offset_y: float = 0.0, offset_z: float = 0.0, offset_a: float = 0.0) -> str:
     """Generate G-code for tapered airfoil wing by cutting the wing outline."""
+    # Assume root_points and tip_points are lists of (x, y) for root/tip
+    # Interpolate/combine them into paired moves (existing logic)
+    
     lines = header(feedrate=feedrate, clearance=clearance)
     lines.append(f"(Tapered Airfoil: root_chord={root_chord:.1f} root_thickness={root_thickness:.1f} tip_chord={tip_chord:.1f} tip_thickness={tip_thickness:.1f} span={length:.1f})")
 
@@ -186,28 +189,25 @@ def tapered_airfoil(root_chord: float, root_thickness: float, tip_chord: float, 
     # Foam block thickness is passed as parameter
 
     # Move to start
-    x0, z0 = root_points[0]
-    a0, z0_tip = tip_points[0]
+    x0, y0 = root_points[0]
+    a0, z0 = tip_points[0]
 
     # Go to zero first
     lines.append("G0 X0.0000 Y0.0000 Z0.0000 A0.0000")
 
-    # Move to start position at clearance
-    lines.append(_format_move(x=x0, y=z0, z=clearance, a=a0))
+    # Move to profile  start position 
+    lines.append(_format_move(x=x0, y=y0, z=z0, a=a0))
 
-    # Plunge to cutting depth at start
-    lines.append(_format_move(x=x0, y=z0, z=z0_tip, a=a0, f=feedrate))
-
+     
     # Cut contour
-    for i, (x, z) in enumerate(root_points[1:], 1):
-        a, z_tip = tip_points[i]
-        lines.append(_format_move(x=x, y=z, z=z_tip, a=a, f=feedrate))
+    for i, (x, y) in enumerate(root_points[1:], 1):
+        a, z = tip_points[i]
+        lines.append(_format_move(x=x, y=y, z=z, a=a, f=feedrate))
 
-    # Retract
-    lines.append(_format_move(z=clearance, a=a0))
+    # Close the loop back to starting TE point (tiny vertical cut at TE)
+    lines.append(_format_move(x=x0, y=y0, z=z0, a=a0, f=feedrate))
 
-    #Close the loop back to starting TE point (tiny vertical cut at TE)
-    lines.append(_format_move(x=x0, y=z0, z=z0_tip, a=a0, f=feedrate))
+     
 
     lines += footer()
     return "\n".join(lines) + "\n"
@@ -221,13 +221,13 @@ def polyline(points: List[Point], feedrate: float = config.POLYLINE_FEEDRATE, cu
     lines = header(feedrate=feedrate, clearance=clearance)
     lines.append(f"(Polyline: points={len(points)} closed={closed})")
     x0, y0 = points[0]
-    lines.append(f"G0 X{x0:.3f} Y{y0:.3f} A{x0:.3f}")
-    lines.append(_format_move(z=z_cut, a=x0, f=feedrate))
+    lines.append(f"G0 X{x0:.3f} Y{y0:.3f} Z{clearance:.3f} A{x0:.3f}")
+    lines.append(f"G1 Z0.000 A{x0:.3f} F{feedrate:.1f}")
     for (x, y) in points[1:]:
-        lines.append(_format_move(x=x, y=y, a=x, f=feedrate))
+        lines.append(f"G1 X{x:.3f} Y{y:.3f} Z0.000 A{x:.3f} F{feedrate:.1f}")
     if closed:
-        lines.append(_format_move(x=x0, y=y0, a=x0, f=feedrate))
-    lines.append(f"G0 Z{clearance:.3f} A{x0:.3f}")
+        lines.append(f"G1 X{x0:.3f} Y{y0:.3f} Z0.000 A{x0:.3f} F{feedrate:.1f}")
+    lines.append(f"G0 Z{clearance:.3f}")
     lines += footer()
     return "\n".join(lines) + "\n"
 
@@ -305,36 +305,68 @@ def parse_gcode_moves(gcode: str) -> List[dict]:
     return moves
 
 
-def cut_lightning_holes(holes, foam_width, foam_height, feedrate=config.TAPERED_FEEDRATE, clearance=config.TAPERED_CLEARANCE):
-    """Generate G-code for cutting lightning holes."""
+# Simple Shape G-code Notes:
+# - For flat-tip extrusions (e.g., line, rectangle): Set Z=0 (constant, no tip thickness variation), A follows X (same chord).
+# - For symmetric 3D shapes (e.g., cylinder from circle): Set Z=y (mirrors root thickness variation), A=x (same chord/size).
+# - For tapered shapes: Scale tip points using (tip_chord / root_chord) for A (x-scaling), (tip_thickness / root_thickness) for Z (y-scaling).
+#   Pass root_chord, tip_chord, root_thickness, tip_thickness as params if needed for taper.
+# WARNING: Do NOT default Z to 0 for varying-thickness shapes like circle—use Z=y or scaled y to avoid flattening tip profile.
+
+def line(length: float, feedrate: float = config.POLYLINE_FEEDRATE, clearance: float = config.POLYLINE_CLEARANCE) -> str:
+    """Generate G-code for straight horizontal line of given length."""
     lines = header(feedrate=feedrate, clearance=clearance)
-    lines.append("(Lightning Holes)")
-    for hole in holes:
-        span_pos = hole["span_position"]
-        diameter = hole["diameter"]
-        center_x = foam_width / 2
-        lines.append(f"G0 X{center_x:.3f} Y{span_pos:.3f} Z{clearance:.3f}")
-        lines.append(f"G1 X{center_x:.3f} Y{span_pos:.3f} Z0.0 F{feedrate:.1f}")
-        lines.append(f"G0 Z{clearance:.3f}")
+    lines.append(f"(Straight Line: length={length:.1f}mm)")
+    lines.append("G0 X0.000 Y0.000 Z0.000 A0.000")
+    lines.append(f"G1 Z{clearance:.3f} A0.000")
+    lines.append(f"G1 X{length:.3f} Y0.000 Z0.000 A{length:.3f} F{feedrate:.1f}")
+    lines.append(f"G0 Z{clearance:.3f}")
     lines += footer()
     return "\n".join(lines) + "\n"
 
 
-def cut_spar_locations(spars, length, root_chord, tip_chord, foam_height, wire_length, feedrate=config.TAPERED_FEEDRATE, clearance=config.TAPERED_CLEARANCE):
-    """Generate G-code for cutting spar locations."""
+def circle(diameter: float, num_points: int = 64, feedrate: float = config.POLYLINE_FEEDRATE, clearance: float = config.POLYLINE_CLEARANCE) -> str:
+    """Generate G-code for circle of given diameter."""
+    radius = diameter / 2
+    points = []
+    for i in range(num_points):
+        angle = 2 * 3.14159 * i / num_points + 3.14159  # Start from pi (X=0)
+        x = radius + radius * np.cos(angle)
+        y = radius + radius * np.sin(angle)
+        points.append((x, y))
     lines = header(feedrate=feedrate, clearance=clearance)
-    lines.append("(Spar Locations)")
-    for spar in spars:
-        span_percentage = spar["span_percentage"]
-        chord_percentage = spar["chord_percentage"]
-        span_pos = span_percentage * length / 100
-        chord = root_chord + (tip_chord - root_chord) * span_pos / length
-        x_pos = chord_percentage * chord / 100
-        x_start = x_pos - 5
-        x_end = x_pos + 5
-        lines.append(f"G0 X{x_start:.3f} Y{span_pos:.3f} Z{clearance:.3f}")
-        lines.append(f"G1 X{x_start:.3f} Y{span_pos:.3f} Z0.0 F{feedrate:.1f}")
-        lines.append(f"G1 X{x_end:.3f} Y{span_pos:.3f} Z0.0 F{feedrate:.1f}")
-        lines.append(f"G0 Z{clearance:.3f}")
+    lines.append(f"(Circle: diameter={diameter:.1f}mm, {num_points} points)")
+    center_y = radius
+    start_x = 0
+    start_y = center_y
+    start_a = 0
+    lines.append(f"G0 X{start_x:.3f} Y{start_y:.3f} Z{clearance:.3f} A{start_a:.3f}")
+    lines.append(f"G1 Z{start_y:.3f} A{start_a:.3f} F{feedrate:.1f}")
+    # Start cutting from the first point (already at start position)
+    x0, y0 = points[0]
+    for x, y in points[1:]:
+        lines.append(f"G1 X{x:.3f} Y{y:.3f} Z{y:.3f} A{x:.3f} F{feedrate:.1f}")
+    lines.append(f"G1 X{x0:.3f} Y{y0:.3f} Z{y0:.3f} A{x0:.3f} F{feedrate:.1f}")
+    lines.append(f"G0 Z{clearance:.3f}")
+    lines += footer()
+    return "\n".join(lines) + "\n"
+
+
+def rectangle(width: float, height: float, feedrate: float = config.POLYLINE_FEEDRATE, clearance: float = config.POLYLINE_CLEARANCE) -> str:
+    """Generate G-code for rectangle of given width and height."""
+    points = [
+        (0.0, 0.0),
+        (width, 0.0),
+        (width, height),
+        (0.0, height),
+        (0.0, 0.0)  # Close loop
+    ]
+    lines = header(feedrate=feedrate, clearance=clearance)
+    lines.append(f"(Rectangle: {width:.1f}x{height:.1f}mm)")
+    x0, y0 = points[0]
+    lines.append(f"G0 X{x0:.3f} Y{y0:.3f} Z{clearance:.3f} A{x0:.3f}")
+    lines.append(f"G1 Z0.000 A{x0:.3f} F{feedrate:.1f}")
+    for x, y in points[1:]:
+        lines.append(f"G1 X{x:.3f} Y{y:.3f} Z0.000 A{x:.3f} F{feedrate:.1f}")
+    lines.append(f"G0 Z{clearance:.3f}")
     lines += footer()
     return "\n".join(lines) + "\n"
