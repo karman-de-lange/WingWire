@@ -97,8 +97,6 @@ class MainWindow(QMainWindow):
         cutting_hbox.addLayout(left_form)
         # Right column
         right_form = QFormLayout()
-        self.clear_input = QLineEdit(str(config.DEFAULT_CLEARANCE))
-        right_form.addRow("Clearance (mm):", self.clear_input)
         self.wire_l_input = QLineEdit(str(config.DEFAULT_WIRE_LENGTH))
         right_form.addRow("Wire Length (mm):", self.wire_l_input)
         self.num_points_input = QLineEdit(str(config.DEFAULT_NUM_POINTS))
@@ -200,7 +198,6 @@ class MainWindow(QMainWindow):
     def setup_connections(self):
         # Connect parameter inputs to auto-generate
         self.feed_input.textChanged.connect(self.debounce_on_airfoil)
-        self.clear_input.textChanged.connect(self.debounce_on_airfoil)
         self.root_w_input.textChanged.connect(self.debounce_on_airfoil)
         self.root_h_input.textChanged.connect(self.debounce_on_airfoil)
         self.tip_w_input.textChanged.connect(self.debounce_on_airfoil)
@@ -465,12 +462,6 @@ class MainWindow(QMainWindow):
         except Exception:
             feed = config.FALLBACK_FEED
         try:
-            clearance = float(self.clear_input.text())
-            if clearance <= 0:
-                raise ValueError("Clearance must be positive")
-        except Exception:
-            clearance = config.FALLBACK_CLEARANCE
-        try:
             root_w = float(self.root_w_input.text())
             if root_w <= 0:
                 raise ValueError("Root chord must be positive")
@@ -544,7 +535,7 @@ class MainWindow(QMainWindow):
             offset_a = float(self.offset_a_input.text())
         except Exception:
             offset_a = config.FALLBACK_OFFSET_A
-        return feed, clearance, root_w, root_h_percent, tip_w, tip_h_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a
+        return feed, root_w, root_h_percent, tip_w, tip_h_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a
 
     def on_select_dat(self):
         p, _ = QFileDialog.getOpenFileName(self, "Select Airfoil .dat File", str(Path.cwd()), "DAT files (*.dat);;All files (*)")
@@ -556,7 +547,7 @@ class MainWindow(QMainWindow):
             # Auto-generate G-code when file is selected
             self.on_airfoil()
 
-    def generate_gcode(self, feed, clear, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, airfoil_type, naca_code, dat_path):
+    def generate_gcode(self, feed, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, airfoil_type, naca_code, dat_path):
         try:
             if naca_code:
                 upper, lower = gcodegen.get_naca_airfoil(naca_code, num_points=num_points)
@@ -578,9 +569,9 @@ class MainWindow(QMainWindow):
 
         # Generate G-code for tapered airfoil wing
         g = gcodegen.tapered_airfoil(root_chord, desired_root_thickness, tip_chord, desired_tip_thickness, length, foam_thickness,
-                                        feedrate=feed, clearance=clear, wire_length=wire_l,
-                                        dat_path=dat_path, naca_code=naca_code, num_points=num_points,
-                                        offset_x=offset_x, offset_y=offset_y, offset_z=offset_z, offset_a=offset_a)
+                                         feedrate=feed, wire_length=wire_l,
+                                         dat_path=dat_path, naca_code=naca_code, num_points=num_points,
+                                         offset_x=offset_x, offset_y=offset_y, offset_z=offset_z, offset_a=offset_a)
         return g, original_root_thickness, original_tip_thickness, desired_root_thickness, desired_tip_thickness
 
     def update_calculations(self, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_width, foam_height, foam_depth, airfoil_type, num_points, original_root_thickness, original_tip_thickness, desired_root_thickness, desired_tip_thickness):
@@ -593,7 +584,7 @@ class MainWindow(QMainWindow):
         self.calc_view.setText(calc_text)
 
     def on_airfoil(self):
-        feed, clear, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a = self._params()
+        feed, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a = self._params()
         # Clear previous G-code
         self.gcode_view.clear()
 
@@ -607,7 +598,7 @@ class MainWindow(QMainWindow):
             dat_path = self.file_input.text().strip() or self.selected_dat
 
         g, original_root_thickness, original_tip_thickness, desired_root_thickness, desired_tip_thickness = self.generate_gcode(
-            feed, clear, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, airfoil_type, naca_code, dat_path
+            feed, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, airfoil_type, naca_code, dat_path
         )
 
         # Temporarily disconnect to avoid triggering update_airfoil_views on setPlainText
@@ -647,7 +638,7 @@ class MainWindow(QMainWindow):
 
     def on_visualize(self):
         try:
-            feed, clear, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a = self._params()
+            feed, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a = self._params()
             # Get points for root and tip airfoils
             airfoil_type = self.airfoil_type.currentText()
             naca_code = None
@@ -687,7 +678,7 @@ class MainWindow(QMainWindow):
 
     def on_visualize_gcode(self):
         try:
-            feed, clear, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a = self._params()
+            feed, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a = self._params()
             # Use the G-code from the text edit widget
             g = self.gcode_view.toPlainText().strip()
             if not g:
@@ -711,7 +702,7 @@ class MainWindow(QMainWindow):
 
         # Start simulation
         try:
-            feed, clear, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a = self._params()
+            feed, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a = self._params()
             gcode_text = self.gcode_view.toPlainText().strip()
             if not gcode_text:
                 QMessageBox.warning(self, "Simulation Error", "No G-code to simulate")
@@ -751,7 +742,6 @@ class MainWindow(QMainWindow):
                 "naca_code": self.naca_input.text(),
                 "selected_dat": self.selected_dat or "",
                 "feedrate": self.feed_input.text(),
-                "clearance": self.clear_input.text(),
                 "wire_length": self.wire_l_input.text(),
                 "root_chord": self.root_w_input.text(),
                 "tip_chord": self.tip_w_input.text(),
@@ -782,7 +772,6 @@ class MainWindow(QMainWindow):
             self.naca_input.setText(settings.get("naca_code", config.DEFAULT_NACA_CODE))
             self.selected_dat = settings.get("selected_dat", config.DEFAULT_DAT_FILE)
             self.feed_input.setText(settings.get("feedrate", str(config.DEFAULT_FEEDRATE)))
-            self.clear_input.setText(settings.get("clearance", str(config.DEFAULT_CLEARANCE)))
             self.wire_l_input.setText(settings.get("wire_length", str(config.DEFAULT_WIRE_LENGTH)))
             self.root_w_input.setText(settings.get("root_chord", str(config.DEFAULT_ROOT_CHORD)))
             self.tip_w_input.setText(settings.get("tip_chord", str(config.DEFAULT_TIP_CHORD)))
@@ -819,7 +808,6 @@ class MainWindow(QMainWindow):
             self.naca_input.setText(settings.get("naca_code", config.DEFAULT_NACA_CODE))
             self.selected_dat = settings.get("selected_dat", config.DEFAULT_DAT_FILE)
             self.feed_input.setText(settings.get("feedrate", str(config.DEFAULT_FEEDRATE)))
-            self.clear_input.setText(settings.get("clearance", str(config.DEFAULT_CLEARANCE)))
             self.wire_l_input.setText(settings.get("wire_length", str(config.DEFAULT_WIRE_LENGTH)))
             self.root_w_input.setText(settings.get("root_chord", str(config.DEFAULT_ROOT_CHORD)))
             self.tip_w_input.setText(settings.get("tip_chord", str(config.DEFAULT_TIP_CHORD)))
@@ -867,7 +855,6 @@ class MainWindow(QMainWindow):
                 "naca_code": self.naca_input.text(),
                 "selected_dat": self.selected_dat or "",
                 "feedrate": self.feed_input.text(),
-                "clearance": self.clear_input.text(),
                 "wire_length": self.wire_l_input.text(),
                 "root_chord": self.root_w_input.text(),
                 "tip_chord": self.tip_w_input.text(),
@@ -900,7 +887,6 @@ class MainWindow(QMainWindow):
                 "naca_code": self.naca_input.text(),
                 "selected_dat": self.selected_dat or "",
                 "feedrate": self.feed_input.text(),
-                "clearance": self.clear_input.text(),
                 "wire_length": self.wire_l_input.text(),
                 "root_chord": self.root_w_input.text(),
                 "tip_chord": self.tip_w_input.text(),
@@ -940,7 +926,6 @@ class MainWindow(QMainWindow):
                 self.file_input.setText(config.DEFAULT_DAT_FILE)
                 self.dat_label.setText(f"Using: {config.DEFAULT_DAT_FILE} (default)")
             self.feed_input.setText(settings.get("feedrate", str(config.DEFAULT_FEEDRATE)))
-            self.clear_input.setText(settings.get("clearance", str(config.DEFAULT_CLEARANCE)))
             self.wire_l_input.setText(settings.get("wire_length", str(config.DEFAULT_WIRE_LENGTH)))
             self.root_w_input.setText(settings.get("root_chord", str(config.DEFAULT_ROOT_CHORD)))
             self.tip_w_input.setText(settings.get("tip_chord", str(config.DEFAULT_TIP_CHORD)))

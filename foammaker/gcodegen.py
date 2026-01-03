@@ -123,7 +123,7 @@ def get_naca_airfoil(code: str, num_points: int = 100) -> Tuple[List[Point], Lis
     lower = list(zip(xl, yl))  # LE->TE
     return upper, lower
 
-def header(feedrate: float = config.HEADER_FEEDRATE, clearance: float = config.HEADER_CLEARANCE) -> List[str]:
+def header(feedrate: float = config.HEADER_FEEDRATE) -> List[str]:
     return [
         "G21",
         "G17",
@@ -157,12 +157,12 @@ def _format_move(x: float = None, y: float = None, z: float = None, a: float = N
 
 
 
-def tapered_airfoil(root_chord: float, root_thickness: float, tip_chord: float, tip_thickness: float, length: float, foam_height: float, feedrate: float = config.TAPERED_FEEDRATE, clearance: float = config.TAPERED_CLEARANCE, wire_length: float = config.TAPERED_WIRE_LENGTH, dat_path: str = None, naca_code: str = None, num_points: int = 100, offset_x: float = 0.0, offset_y: float = 0.0, offset_z: float = 0.0, offset_a: float = 0.0) -> str:
+def tapered_airfoil(root_chord: float, root_thickness: float, tip_chord: float, tip_thickness: float, length: float, foam_height: float, feedrate: float = config.TAPERED_FEEDRATE, wire_length: float = config.TAPERED_WIRE_LENGTH, dat_path: str = None, naca_code: str = None, num_points: int = 100, offset_x: float = 0.0, offset_y: float = 0.0, offset_z: float = 0.0, offset_a: float = 0.0) -> str:
     """Generate G-code for tapered airfoil wing by cutting the wing outline."""
     # Assume root_points and tip_points are lists of (x, y) for root/tip
     # Interpolate/combine them into paired moves (existing logic)
     
-    lines = header(feedrate=feedrate, clearance=clearance)
+    lines = header(feedrate=feedrate)
     lines.append(f"(Tapered Airfoil: root_chord={root_chord:.1f} root_thickness={root_thickness:.1f} tip_chord={tip_chord:.1f} tip_thickness={tip_thickness:.1f} span={length:.1f})")
 
     # Get airfoil data
@@ -213,21 +213,21 @@ def tapered_airfoil(root_chord: float, root_thickness: float, tip_chord: float, 
     return "\n".join(lines) + "\n"
 
 
-def polyline(points: List[Point], feedrate: float = config.POLYLINE_FEEDRATE, cut_depth: float = config.POLYLINE_CUT_DEPTH, clearance: float = config.POLYLINE_CLEARANCE, closed: bool = True) -> str:
+def polyline(points: List[Point], feedrate: float = config.POLYLINE_FEEDRATE, cut_depth: float = config.POLYLINE_CUT_DEPTH, closed: bool = True) -> str:
     """Generate G-code for a polyline. If closed, returns to the first point."""
     if not points:
         return ""
     z_cut = -abs(cut_depth)
-    lines = header(feedrate=feedrate, clearance=clearance)
+    lines = header(feedrate=feedrate)
     lines.append(f"(Polyline: points={len(points)} closed={closed})")
     x0, y0 = points[0]
-    lines.append(f"G0 X{x0:.3f} Y{y0:.3f} Z{clearance:.3f} A{x0:.3f}")
+    lines.append(f"G0 X{x0:.3f} Y{y0:.3f} Z5.000 A{x0:.3f}")
     lines.append(f"G1 Z0.000 A{x0:.3f} F{feedrate:.1f}")
     for (x, y) in points[1:]:
         lines.append(f"G1 X{x:.3f} Y{y:.3f} Z0.000 A{x:.3f} F{feedrate:.1f}")
     if closed:
         lines.append(f"G1 X{x0:.3f} Y{y0:.3f} Z0.000 A{x0:.3f} F{feedrate:.1f}")
-    lines.append(f"G0 Z{clearance:.3f}")
+    lines.append("G0 Z5.000")
     lines += footer()
     return "\n".join(lines) + "\n"
 
@@ -312,19 +312,19 @@ def parse_gcode_moves(gcode: str) -> List[dict]:
 #   Pass root_chord, tip_chord, root_thickness, tip_thickness as params if needed for taper.
 # WARNING: Do NOT default Z to 0 for varying-thickness shapes like circle—use Z=y or scaled y to avoid flattening tip profile.
 
-def line(length: float, feedrate: float = config.POLYLINE_FEEDRATE, clearance: float = config.POLYLINE_CLEARANCE) -> str:
+def line(length: float, feedrate: float = config.POLYLINE_FEEDRATE) -> str:
     """Generate G-code for straight horizontal line of given length."""
-    lines = header(feedrate=feedrate, clearance=clearance)
+    lines = header(feedrate=feedrate)
     lines.append(f"(Straight Line: length={length:.1f}mm)")
     lines.append("G0 X0.000 Y0.000 Z0.000 A0.000")
-    lines.append(f"G1 Z{clearance:.3f} A0.000")
+    lines.append("G1 Z5.000 A0.000")
     lines.append(f"G1 X{length:.3f} Y0.000 Z0.000 A{length:.3f} F{feedrate:.1f}")
-    lines.append(f"G0 Z{clearance:.3f}")
+    lines.append("G0 Z5.000")
     lines += footer()
     return "\n".join(lines) + "\n"
 
 
-def circle(diameter: float, num_points: int = 64, feedrate: float = config.POLYLINE_FEEDRATE, clearance: float = config.POLYLINE_CLEARANCE) -> str:
+def circle(diameter: float, num_points: int = 64, feedrate: float = config.POLYLINE_FEEDRATE) -> str:
     """Generate G-code for circle of given diameter."""
     radius = diameter / 2
     points = []
@@ -333,25 +333,25 @@ def circle(diameter: float, num_points: int = 64, feedrate: float = config.POLYL
         x = radius + radius * np.cos(angle)
         y = radius + radius * np.sin(angle)
         points.append((x, y))
-    lines = header(feedrate=feedrate, clearance=clearance)
+    lines = header(feedrate=feedrate)
     lines.append(f"(Circle: diameter={diameter:.1f}mm, {num_points} points)")
     center_y = radius
     start_x = 0
     start_y = center_y
     start_a = 0
-    lines.append(f"G0 X{start_x:.3f} Y{start_y:.3f} Z{clearance:.3f} A{start_a:.3f}")
+    lines.append(f"G0 X{start_x:.3f} Y{start_y:.3f} Z5.000 A{start_a:.3f}")
     lines.append(f"G1 Z{start_y:.3f} A{start_a:.3f} F{feedrate:.1f}")
     # Start cutting from the first point (already at start position)
     x0, y0 = points[0]
     for x, y in points[1:]:
         lines.append(f"G1 X{x:.3f} Y{y:.3f} Z{y:.3f} A{x:.3f} F{feedrate:.1f}")
     lines.append(f"G1 X{x0:.3f} Y{y0:.3f} Z{y0:.3f} A{x0:.3f} F{feedrate:.1f}")
-    lines.append(f"G0 Z{clearance:.3f}")
+    lines.append("G0 Z5.000")
     lines += footer()
     return "\n".join(lines) + "\n"
 
 
-def rectangle(width: float, height: float, feedrate: float = config.POLYLINE_FEEDRATE, clearance: float = config.POLYLINE_CLEARANCE) -> str:
+def rectangle(width: float, height: float, feedrate: float = config.POLYLINE_FEEDRATE) -> str:
     """Generate G-code for rectangle of given width and height."""
     points = [
         (0.0, 0.0),
@@ -360,13 +360,13 @@ def rectangle(width: float, height: float, feedrate: float = config.POLYLINE_FEE
         (0.0, height),
         (0.0, 0.0)  # Close loop
     ]
-    lines = header(feedrate=feedrate, clearance=clearance)
+    lines = header(feedrate=feedrate)
     lines.append(f"(Rectangle: {width:.1f}x{height:.1f}mm)")
     x0, y0 = points[0]
-    lines.append(f"G0 X{x0:.3f} Y{y0:.3f} Z{clearance:.3f} A{x0:.3f}")
+    lines.append(f"G0 X{x0:.3f} Y{y0:.3f} Z5.000 A{x0:.3f}")
     lines.append(f"G1 Z0.000 A{x0:.3f} F{feedrate:.1f}")
     for x, y in points[1:]:
         lines.append(f"G1 X{x:.3f} Y{y:.3f} Z0.000 A{x:.3f} F{feedrate:.1f}")
-    lines.append(f"G0 Z{clearance:.3f}")
+    lines.append("G0 Z5.000")
     lines += footer()
     return "\n".join(lines) + "\n"

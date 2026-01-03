@@ -3,7 +3,6 @@
   "naca_code": "2412",
   "selected_dat": "k3.dat",
   "feedrate": "200",
-  "clearance": "5",
   "wire_length": "15",
   "root_chord": "200",
   "tip_chord": "150",

@@ -7,7 +7,7 @@ FoamCutter generates G-code for hot wire foam cutting machines to create tapered
 - **Airfoil Types**: Clark-Y (default), NACA 4-digit (e.g. 2412), custom .dat files
 - **Tapered Wings**: Different root/tip chords and thicknesses
 - **3D Visualization**: Preview wing surface before cutting
-- **Configurable**: Feedrate, clearance, wire length, resolution
+- **Configurable**: Feedrate, wire length, resolution
 
 ## GUI Parameters
 ```
@@ -15,7 +15,6 @@ Airfoil Type: [Clark-Y (default) | NACA | File-based]
 
 Common Parameters:
 ├── Feedrate (mm/min): 200
-├── Clearance (mm): 5
 ├── Root Chord (mm): 200
 ├── Root Thickness Offset (%): 0 
 ├── Tip Chord (mm): 150

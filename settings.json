@@ -3,7 +3,6 @@
   "naca_code": "2412",
   "selected_dat": "k3.dat",
   "feedrate": "200.0",
-  "clearance": "5.0",
   "wire_length": "900.0",
   "root_chord": "200.0",
   "tip_chord": "150.0",
@@ -14,9 +13,9 @@
   "foam_width": "300.0",
   "foam_height": "40.0",
   "foam_depth": "600.0",
-  "offset_x": "10",
-  "offset_y": "10",
-  "offset_z": "10",
-  "offset_a": "10",
+  "offset_x": "0.0",
+  "offset_y": "0.0",
+  "offset_z": "0.0",
+  "offset_a": "0.0",
   "current_project_path": ""
 }

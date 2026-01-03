@@ -21,7 +21,6 @@ class SettingsManager:
             "naca_code": config.DEFAULT_NACA_CODE,
             "selected_dat": config.DEFAULT_DAT_FILE,
             "feedrate": str(config.DEFAULT_FEEDRATE),
-            "clearance": str(config.DEFAULT_CLEARANCE),
             "wire_length": str(config.DEFAULT_WIRE_LENGTH),
             "root_chord": str(config.DEFAULT_ROOT_CHORD),
             "tip_chord": str(config.DEFAULT_TIP_CHORD),
