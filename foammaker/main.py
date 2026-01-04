@@ -719,7 +719,7 @@ class MainWindow(QMainWindow):
 
     def on_visualize_gcode(self):
         try:
-            feed, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a = self._params()
+            feed, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, kerf = self._params()
             # Use the G-code from the text edit widget
             g = self.gcode_view.toPlainText().strip()
             if not g:
@@ -743,7 +743,7 @@ class MainWindow(QMainWindow):
 
         # Start simulation
         try:
-            feed, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a = self._params()
+            feed, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, kerf = self._params()
             gcode_text = self.gcode_view.toPlainText().strip()
             if not gcode_text:
                 QMessageBox.warning(self, "Simulation Error", "No G-code to simulate")
