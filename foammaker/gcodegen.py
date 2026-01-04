@@ -323,13 +323,16 @@ def polyline(points: List[Point], feedrate: float = config.POLYLINE_FEEDRATE, cu
     lines = header(feedrate=feedrate)
     lines.append(f"(Polyline: points={len(points)} closed={closed})")
     x0, y0 = points[0]
-    lines.append(f"G0 X{x0:.3f} Y{y0:.3f} Z5.000 A{x0:.3f}")
-    lines.append(f"G1 Z0.000 A{x0:.3f} F{feedrate:.1f}")
+    # go to zero
+    lines.append(f"G0.000 X0.000 Y0.000 Z0.000 A0.000")
+    #Go to start
+    lines.append(f"G1 X{x0:.3f} Y{y0:.3f} Z{y0:.3f} A{x0:.3f}")
+    # lines.append(f"G1 Z0.000 A{x0:.3f} F{feedrate:.1f}")
     for (x, y) in points[1:]:
         lines.append(f"G1 X{x:.3f} Y{y:.3f} Z0.000 A{x:.3f} F{feedrate:.1f}")
     if closed:
         lines.append(f"G1 X{x0:.3f} Y{y0:.3f} Z0.000 A{x0:.3f} F{feedrate:.1f}")
-    lines.append("G0 Z5.000")
+    
     lines += footer()
     return "\n".join(lines) + "\n"
 
@@ -421,9 +424,9 @@ def line(length: float, feedrate: float = config.POLYLINE_FEEDRATE, kerf: float 
     lines = header(feedrate=feedrate)
     lines.append(f"(Straight Line: length={length:.1f}mm, kerf={kerf:.3f}mm, effective={effective_length:.3f}mm)")
     lines.append("G0 X0.000 Y0.000 Z0.000 A0.000")
-    lines.append("G1 Z5.000 A0.000")
+  
     lines.append(f"G1 X{effective_length:.3f} Y0.000 Z0.000 A{effective_length:.3f} F{feedrate:.1f}")
-    lines.append("G0 Z5.000")
+    
     lines += footer()
     return "\n".join(lines) + "\n"
 
@@ -444,16 +447,19 @@ def circle(diameter: float, num_points: int = 64, feedrate: float = config.POLYL
     lines.append(f"(Circle: diameter={diameter:.1f}mm, {num_points} points, kerf={kerf:.3f}mm)")
     center_y = radius
     start_x = 0
-    start_y = center_y
+    start_y,start_z = center_y 
     start_a = 0
-    lines.append(f"G0 X{start_x:.3f} Y{start_y:.3f} Z5.000 A{start_a:.3f}")
-    lines.append(f"G1 Z{start_y:.3f} A{start_a:.3f} F{feedrate:.1f}")
+    #Go to home
+    lines.append(f"G0 X0 Y0 Z0 A0")
+    #Go to start
+    lines.append(f"G1 X{start_x:.3f} Y{start_y:.3f} Z{start_z} A{start_a:.3f} F{feedrate:.1f}")
+ 
     # Start cutting from the first point (already at start position)
     x0, y0 = points[0]
     for x, y in points[1:]:
         lines.append(f"G1 X{x:.3f} Y{y:.3f} Z{y:.3f} A{x:.3f} F{feedrate:.1f}")
     lines.append(f"G1 X{x0:.3f} Y{y0:.3f} Z{y0:.3f} A{x0:.3f} F{feedrate:.1f}")
-    lines.append("G0 Z5.000")
+ 
     lines += footer()
     return "\n".join(lines) + "\n"
 
@@ -473,11 +479,13 @@ def rectangle(width: float, height: float, feedrate: float = config.POLYLINE_FEE
     lines = header(feedrate=feedrate)
     lines.append(f"(Rectangle: {width:.1f}x{height:.1f}mm, kerf={kerf:.3f}mm)")
     x0, y0 = points[0]
-    lines.append(f"G0 X{x0:.3f} Y{y0:.3f} Z5.000 A{x0:.3f}")
-    lines.append(f"G1 Z0.000 A{x0:.3f} F{feedrate:.1f}")
+    #Go home
+    lines.append(f"G0 X0.000 Y0.000 Z0.000 A0.000")
+    #go to start
+    lines.append(f"G1 X{x0:.3f} Y{y0:.3f} Z{y0:.3f} A{x0:.3f} F{feedrate:.1f}")
     for x, y in points[1:]:
-        lines.append(f"G1 X{x:.3f} Y{y:.3f} Z0.000 A{x:.3f} F{feedrate:.1f}")
-    lines.append("G0 Z5.000")
+        lines.append(f"G1 X{x:.3f} Y{y:.3f} Z{y0:.3f} A{x:.3f} F{feedrate:.1f}")
+     
     lines += footer()
     return "\n".join(lines) + "\n"
 
