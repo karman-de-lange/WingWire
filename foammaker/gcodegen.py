@@ -222,13 +222,15 @@ def _format_move(x: float = None, y: float = None, z: float = None, a: float = N
 
 
 
-def tapered_airfoil(root_chord: float, root_thickness: float, tip_chord: float, tip_thickness: float, length: float, foam_height: float, feedrate: float = config.TAPERED_FEEDRATE, wire_length: float = config.TAPERED_WIRE_LENGTH, dat_path: str = None, naca_code: str = None, num_points: int = 100, offset_x: float = 0.0, offset_y: float = 0.0, offset_z: float = 0.0, offset_a: float = 0.0, kerf: float = 0.0, foam_width: float = config.DEFAULT_FOAM_WIDTH, foam_depth: float = config.DEFAULT_FOAM_DEPTH) -> str:
+def tapered_airfoil(root_chord: float, root_thickness: float, tip_chord: float, tip_thickness: float, length: float, foam_height: float, feedrate: float = config.TAPERED_FEEDRATE, wire_length: float = config.TAPERED_WIRE_LENGTH, dat_path: str = None, naca_code: str = None, num_points: int = 100, offset_x: float = 0.0, offset_y: float = 0.0, offset_z: float = 0.0, offset_a: float = 0.0, kerf: float = 0.0, foam_width: float = config.DEFAULT_FOAM_WIDTH, foam_depth: float = config.DEFAULT_FOAM_DEPTH, slider_separation: float = config.DEFAULT_SLIDER_SEPARATION, root_offset: float = config.DEFAULT_ROOT_OFFSET) -> str:
     """Generate G-code for tapered airfoil wing by cutting the wing outline."""
     # Assume root_points and tip_points are lists of (x, y) for root/tip
     # Interpolate/combine them into paired moves (existing logic)
     
     lines = header(feedrate=feedrate)
     lines.append(f"(Tapered Airfoil: root_chord={root_chord:.1f} root_thickness={root_thickness:.1f} tip_chord={tip_chord:.1f} tip_thickness={tip_thickness:.1f} span={length:.1f})")
+    if slider_separation > 0 and root_offset >= 0 and not (root_offset == 0 and foam_depth == slider_separation):
+        lines.append(f"(Adjusted for slider separation: D={slider_separation:.1f}mm, O={root_offset:.1f}mm, L={foam_depth:.1f}mm)")
 
     # Get airfoil data
     if naca_code:
@@ -244,6 +246,39 @@ def tapered_airfoil(root_chord: float, root_thickness: float, tip_chord: float, 
     # Get root and tip points
     root_points = get_airfoil_points(root_chord, root_thickness, upper, lower, is_naca)
     tip_points = get_airfoil_points(tip_chord, tip_thickness, upper, lower, is_naca)
+
+    # Apply geometric scaling for slider separation
+    if slider_separation > 0 and root_offset >= 0 and not (root_offset == 0 and foam_depth == slider_separation):
+        D = slider_separation
+        O = root_offset
+        L = foam_depth
+        if L > D - O:
+            raise ValueError(f"Invalid geometry: foam depth {L}mm exceeds available space (D={D}mm - O={O}mm = {D-O}mm)")
+        o = O / D
+        l = L / D
+        t = o + l
+        alpha = 1 - o
+        beta = o
+        gamma = 1 - t
+        delta = t
+        det = alpha * delta - beta * gamma
+        if abs(det) < 1e-6:
+            raise ValueError(f"Invalid geometry: determinant is zero (D={D}, O={O}, L={L})")
+
+        # Scale each point pair
+        scaled_root_points = []
+        scaled_tip_points = []
+        for (x_r, y_r), (x_t, y_t) in zip(root_points, tip_points):
+            # Horizontal scaling (X, A)
+            machine_x_root = (delta * x_r - beta * x_t) / det
+            machine_a_tip = (-gamma * x_r + alpha * x_t) / det
+            # Vertical scaling (Y, Z)
+            machine_y_root = (delta * y_r - beta * y_t) / det
+            machine_z_tip = (-gamma * y_r + alpha * y_t) / det
+            scaled_root_points.append((machine_x_root, machine_y_root))
+            scaled_tip_points.append((machine_a_tip, machine_z_tip))
+        root_points = scaled_root_points
+        tip_points = scaled_tip_points
 
     # Apply kerf compensation (offset outward by kerf/2)
     if kerf > 0:

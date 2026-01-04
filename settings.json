@@ -8,7 +8,7 @@
   "tip_chord": "150.0",
   "root_thickness_change": "0.0",
   "tip_thickness_change": "0.0",
-  "span_length": "500",
+  "span_length": "600.0",
   "num_points": "100",
   "foam_width": "300.0",
   "foam_height": "40.0",
@@ -20,5 +20,7 @@
   "kerf": "0.0",
   "kerf_units": "mm",
   "kerf_enable": true,
+  "slider_separation": "900.0",
+  "root_offset": "150.0",
   "current_project_path": ""
 }

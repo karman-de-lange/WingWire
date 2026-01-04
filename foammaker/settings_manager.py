@@ -35,6 +35,11 @@ class SettingsManager:
             "offset_y": str(config.DEFAULT_OFFSET_Y),
             "offset_z": str(config.DEFAULT_OFFSET_Z),
             "offset_a": str(config.DEFAULT_OFFSET_A),
+            "kerf": str(config.DEFAULT_KERF),
+            "kerf_units": config.DEFAULT_KERF_UNITS,
+            "kerf_enable": True,
+            "slider_separation": str(config.DEFAULT_SLIDER_SEPARATION),
+            "root_offset": str(config.DEFAULT_ROOT_OFFSET),
             "current_project_path": ""
         }
 

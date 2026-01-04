@@ -7,7 +7,7 @@ import numpy as np
 class AirfoilPlotter:
     """Handles all matplotlib plotting logic for airfoil visualizations."""
 
-    def __init__(self, root_figure, root_canvas, tip_figure, tip_canvas, foam_width, foam_height, foam_depth):
+    def __init__(self, root_figure, root_canvas, tip_figure, tip_canvas, foam_width, foam_height, foam_depth, slider_separation=900.0, root_offset=150.0):
         self.root_figure = root_figure
         self.root_canvas = root_canvas
         self.tip_figure = tip_figure
@@ -15,13 +15,49 @@ class AirfoilPlotter:
         self.foam_width = foam_width
         self.foam_height = foam_height
         self.foam_depth = foam_depth
+        self.slider_separation = slider_separation
+        self.root_offset = root_offset
 
     def update_foam_dims(self, width, height, depth):
         self.foam_width = width
         self.foam_height = height
         self.foam_depth = depth
 
-    def update_2d_airfoil_plots(self, points, full_root_xlim=None, full_root_ylim=None, full_tip_xlim=None, full_tip_ylim=None):
+    def update_machine_dims(self, slider_separation, root_offset):
+        self.slider_separation = slider_separation
+        self.root_offset = root_offset
+
+    def interpolate_profile(self, root_points, tip_points, fraction):
+        """Interpolate between root and tip profiles at given fraction (0=root, 1=tip)."""
+        if not root_points or not tip_points or len(root_points) != len(tip_points):
+            return None
+        interpolated = []
+        for (rx, ry), (tx, ty) in zip(root_points, tip_points):
+            ix = rx + fraction * (tx - rx)
+            iy = ry + fraction * (ty - ry)
+            interpolated.append((ix, iy))
+        return interpolated
+
+    def update_2d_airfoil_plots(self, points, arg2=None, arg3=None, arg4=None, arg5=None, arg6=None, arg7=None):
+        # Backward compatibility: old signature was (points, full_root_xlim, full_root_ylim, full_tip_xlim, full_tip_ylim)
+        # New signature is (points, desired_root_points, desired_tip_points, full_root_xlim, full_root_ylim, full_tip_xlim, full_tip_ylim)
+        # But to make it simple, check if arg2 is a list of points or a tuple of limits
+        if arg2 is not None and isinstance(arg2, (list, tuple)) and arg2 and isinstance(arg2[0], (list, tuple)) and len(arg2[0]) == 2:
+            # New signature: arg2 is desired_root_points (list of (x,y) tuples)
+            desired_root_points = arg2
+            desired_tip_points = arg3
+            full_root_xlim = arg4
+            full_root_ylim = arg5
+            full_tip_xlim = arg6
+            full_tip_ylim = arg7
+        else:
+            # Old signature: arg2 is full_root_xlim
+            desired_root_points = None
+            desired_tip_points = None
+            full_root_xlim = arg2
+            full_root_ylim = arg3
+            full_tip_xlim = arg4
+            full_tip_ylim = arg5
         """Update the 2D airfoil profile views with given points."""
         if not points:
             # Clear plots if no points
@@ -60,6 +96,13 @@ class AirfoilPlotter:
             # Add foam block rectangle
             rect_root = plt.Rectangle((0, 0), self.foam_width, self.foam_height, fill=False, color='black', linewidth=1, alpha=0.5)
             ax_root.add_patch(rect_root)
+
+            # Add desired profile at foam root face (span = root_offset)
+            if desired_root_points and desired_tip_points and len(desired_root_points) == len(desired_tip_points):
+                foam_root_profile = self.interpolate_profile(desired_root_points, desired_tip_points, self.root_offset / self.slider_separation)
+                if foam_root_profile:
+                    fx, fy = zip(*foam_root_profile)
+                    ax_root.plot(fx, fy, 'g-', linewidth=2, label='Desired at Foam Root')
             # Plot lines between consecutive points based on the type of the move to the second point
             rapid_plotted = False
             cutting_plotted = False
@@ -108,6 +151,13 @@ class AirfoilPlotter:
             # Add foam block rectangle
             rect_tip = plt.Rectangle((0, 0), self.foam_width, self.foam_height, fill=False, color='black', linewidth=1, alpha=0.5)
             ax_tip.add_patch(rect_tip)
+
+            # Add desired profile at foam tip face (span = root_offset + foam_depth)
+            if desired_root_points and desired_tip_points and len(desired_root_points) == len(desired_tip_points):
+                foam_tip_profile = self.interpolate_profile(desired_root_points, desired_tip_points, (self.root_offset + self.foam_depth) / self.slider_separation)
+                if foam_tip_profile:
+                    fx, fy = zip(*foam_tip_profile)
+                    ax_tip.plot(fx, fy, 'orange', linewidth=2, label='Desired at Foam Tip')
             # Plot lines between consecutive points based on the type of the move to the second point
             rapid_plotted = False
             cutting_plotted = False
@@ -128,7 +178,7 @@ class AirfoilPlotter:
             ax_tip.set_ylabel('Thickness (mm)')
             ax_tip.set_aspect('equal', adjustable='box')
             if rapid_plotted or cutting_plotted:
-                ax_tip.legend(loc='upper left', bbox_to_anchor=(1, 1))
+                ax_tip.legend(loc='center left', bbox_to_anchor=(1, 0.5))
         self.tip_canvas.draw()
 
     def plot_3d_wing_surface(self, root_points, tip_points, root_chord, tip_chord, length, profile_name):
@@ -186,7 +236,7 @@ class AirfoilPlotter:
         ax.view_init(elev=20, azim=45)
         plt.show()
 
-    def plot_3d_gcode_paths(self, points, length):
+    def plot_3d_gcode_paths(self, points, length, desired_root_points=None, desired_tip_points=None):
         """Plot 3D G-code cutting paths."""
         # Extract root and tip coordinates
         root_x = []
@@ -201,14 +251,41 @@ class AirfoilPlotter:
         # 3D plot of cutting paths
         fig = plt.figure(figsize=(10, 8))
         ax = fig.add_subplot(111, projection='3d')
-        # Root path at span = -foam_depth/2 (face of block)
+        # Root slider path at span = 0
         if root_x:
-            span_r = [-self.foam_depth / 2] * len(root_x)
-            ax.plot(root_x, span_r, root_z, label='Root Cutting Path', color='blue')
-        # Tip path at span = -foam_depth/2 + length (maintain wingspan)
+            span_r = [0] * len(root_x)
+            ax.plot(root_x, span_r, root_z, label='Root Slider Path', color='blue', linestyle='--')
+        # Tip slider path at span = slider_separation
         if tip_x:
-            span_t = [-self.foam_depth / 2 + length] * len(tip_x)
-            ax.plot(tip_x, span_t, tip_z, label='Tip Cutting Path', color='red')
+            span_t = [self.slider_separation] * len(tip_x)
+            ax.plot(tip_x, span_t, tip_z, label='Tip Slider Path', color='red', linestyle='--')
+        # Foam block from span = root_offset to root_offset + foam_depth
+        foam_vertices = np.array([
+            [0, self.root_offset, 0],
+            [self.foam_width, self.root_offset, 0],
+            [self.foam_width, self.root_offset + self.foam_depth, 0],
+            [0, self.root_offset + self.foam_depth, 0],
+            [0, self.root_offset, self.foam_height],
+            [self.foam_width, self.root_offset, self.foam_height],
+            [self.foam_width, self.root_offset + self.foam_depth, self.foam_height],
+            [0, self.root_offset + self.foam_depth, self.foam_height]
+        ])
+        foam_edges = [
+            [0,1], [1,2], [2,3], [3,0],
+            [4,5], [5,6], [6,7], [7,4],
+            [0,4], [1,5], [2,6], [3,7]
+        ]
+        for edge in foam_edges:
+            ax.plot3D(foam_vertices[edge, 0], foam_vertices[edge, 1], foam_vertices[edge, 2], color='black', linewidth=1, alpha=0.5)
+        # Desired profiles at foam faces
+        if desired_root_points:
+            fx, fy = zip(*desired_root_points)
+            span_foam_root = [self.root_offset] * len(fx)
+            ax.plot(fx, span_foam_root, fy, label='Desired at Foam Root', color='green', linestyle=':')
+        if desired_tip_points:
+            fx, fy = zip(*desired_tip_points)
+            span_foam_tip = [self.root_offset + self.foam_depth] * len(fx)
+            ax.plot(fx, span_foam_tip, fy, label='Desired at Foam Tip', color='orange', linestyle=':')
         # Plot foam block wireframe
         vertices = np.array([
             [0, -self.foam_depth/2, 0],
@@ -231,7 +308,8 @@ class AirfoilPlotter:
         ax.set_xlabel('Chord (X mm)')
         ax.set_ylabel('Span (Y mm)')
         ax.set_zlabel('Thickness (Z mm)')
-        ax.legend()
+        ax.set_title('3D G-code Paths with Foam Block and Desired Profiles')
+        ax.legend(loc='upper left', bbox_to_anchor=(1, 1))
         # Set equal aspect including block
         all_x = root_x + tip_x + [0, self.foam_width]
         all_span = [0] * len(root_x) + [length] * len(tip_x) + [-self.foam_depth/2, self.foam_depth/2]
