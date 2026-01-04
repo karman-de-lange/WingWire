@@ -38,26 +38,20 @@ class AirfoilPlotter:
             interpolated.append((ix, iy))
         return interpolated
 
-    def update_2d_airfoil_plots(self, points, arg2=None, arg3=None, arg4=None, arg5=None, arg6=None, arg7=None):
-        # Backward compatibility: old signature was (points, full_root_xlim, full_root_ylim, full_tip_xlim, full_tip_ylim)
-        # New signature is (points, desired_root_points, desired_tip_points, full_root_xlim, full_root_ylim, full_tip_xlim, full_tip_ylim)
-        # But to make it simple, check if arg2 is a list of points or a tuple of limits
-        if arg2 is not None and isinstance(arg2, (list, tuple)) and arg2 and isinstance(arg2[0], (list, tuple)) and len(arg2[0]) == 2:
-            # New signature: arg2 is desired_root_points (list of (x,y) tuples)
-            desired_root_points = arg2
-            desired_tip_points = arg3
-            full_root_xlim = arg4
-            full_root_ylim = arg5
-            full_tip_xlim = arg6
-            full_tip_ylim = arg7
-        else:
-            # Old signature: arg2 is full_root_xlim
-            desired_root_points = None
-            desired_tip_points = None
-            full_root_xlim = arg2
-            full_root_ylim = arg3
-            full_tip_xlim = arg4
-            full_tip_ylim = arg5
+    def update_2d_airfoil_plots(self, points, desired_root_points=None, desired_tip_points=None, full_root_xlim=None, full_root_ylim=None, full_tip_xlim=None, full_tip_ylim=None, offset_x=0, offset_y=0, offset_z=0, offset_a=0):
+        # Apply offsets to desired profiles
+        if desired_root_points:
+            desired_root_points = [(x + offset_x, y + offset_y) for x, y in desired_root_points]
+        if desired_tip_points:
+            desired_tip_points = [(x + offset_a, y + offset_z) for x, y in desired_tip_points]
+
+        # Handle vertical alignment if offsets differ
+        if offset_y != offset_z:
+            diff = offset_z - offset_y
+            if diff > 0:
+                desired_root_points = [(x, y + diff) for x, y in desired_root_points]
+            elif diff < 0:
+                desired_tip_points = [(x, y - diff) for x, y in desired_tip_points]
         """Update the 2D airfoil profile views with given points."""
         if not points:
             # Clear plots if no points
@@ -124,6 +118,8 @@ class AirfoilPlotter:
             ax_root.set_aspect('equal', adjustable='box')
             if rapid_plotted or cutting_plotted:
                 ax_root.legend(loc='upper left', bbox_to_anchor=(1, 1))
+            if offset_y != offset_z:
+                ax_root.annotate(f'Offsets differ: offset_y={offset_y}, offset_z={offset_z}', xy=(0.02, 0.98), xycoords='axes fraction', ha='left', va='top', bbox=dict(boxstyle="round,pad=0.3", facecolor="yellow", alpha=0.5))
         self.root_canvas.draw()
 
         # Update tip plot
@@ -179,6 +175,8 @@ class AirfoilPlotter:
             ax_tip.set_aspect('equal', adjustable='box')
             if rapid_plotted or cutting_plotted:
                 ax_tip.legend(loc='center left', bbox_to_anchor=(1, 0.5))
+            if offset_y != offset_z:
+                ax_tip.annotate(f'Offsets differ: offset_y={offset_y}, offset_z={offset_z}', xy=(0.02, 0.98), xycoords='axes fraction', ha='left', va='top', bbox=dict(boxstyle="round,pad=0.3", facecolor="yellow", alpha=0.5))
         self.tip_canvas.draw()
 
     def plot_3d_wing_surface(self, root_points, tip_points, root_chord, tip_chord, length, profile_name):
@@ -236,7 +234,12 @@ class AirfoilPlotter:
         ax.view_init(elev=20, azim=45)
         plt.show()
 
-    def plot_3d_gcode_paths(self, points, length, desired_root_points=None, desired_tip_points=None):
+    def plot_3d_gcode_paths(self, points, length, desired_root_points=None, desired_tip_points=None, offset_x=0, offset_y=0, offset_z=0, offset_a=0):
+        # Apply offsets to desired profiles
+        if desired_root_points:
+            desired_root_points = [(x + offset_x, y + offset_y) for x, y in desired_root_points]
+        if desired_tip_points:
+            desired_tip_points = [(x + offset_a, y + offset_z) for x, y in desired_tip_points]
         """Plot 3D G-code cutting paths."""
         # Extract root and tip coordinates
         root_x = []

@@ -269,7 +269,8 @@ class MainWindow(QMainWindow):
         self.tip_canvas = FigureCanvasQTAgg(self.tip_figure)
         right_layout.addWidget(self.tip_canvas)
         splitter.addWidget(right_widget)
-        splitter.setSizes([450, 550])  # G-code left 450, images right 550
+       
+        splitter.setSizes([300, 700])  # G-code left 30%, images right 60%
 
         self.v.addWidget(splitter)
 
@@ -464,7 +465,7 @@ class MainWindow(QMainWindow):
         full_root_ylim = getattr(self, 'full_root_ylim', None)
         full_tip_xlim = getattr(self, 'full_tip_xlim', None)
         full_tip_ylim = getattr(self, 'full_tip_ylim', None)
-        self.plotter.update_2d_airfoil_plots(points, desired_root_points, desired_tip_points, full_root_xlim, full_root_ylim, full_tip_xlim, full_tip_ylim)
+        self.plotter.update_2d_airfoil_plots(points, desired_root_points, desired_tip_points, full_root_xlim, full_root_ylim, full_tip_xlim, full_tip_ylim, getattr(self, 'offset_x', 0), getattr(self, 'offset_y', 0), getattr(self, 'offset_z', 0), getattr(self, 'offset_a', 0))
 
     def update_airfoil_views_with_desired(self, desired_root_points, desired_tip_points):
         """Update the 2D airfoil profile views with desired points."""
@@ -660,6 +661,11 @@ class MainWindow(QMainWindow):
 
     def on_airfoil(self):
         feed, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, kerf, slider_separation, root_offset = self._params()
+        # Store offsets for plotting
+        self.offset_x = offset_x
+        self.offset_y = offset_y
+        self.offset_z = offset_z
+        self.offset_a = offset_a
         # Clear previous G-code
         self.gcode_view.clear()
 
@@ -706,6 +712,36 @@ class MainWindow(QMainWindow):
         # Compute desired profiles for visualization
         desired_root_points = gcodegen.get_airfoil_points(root_chord, desired_root_thickness, upper, lower, is_naca)
         desired_tip_points = gcodegen.get_airfoil_points(tip_chord, desired_tip_thickness, upper, lower, is_naca)
+
+        # Apply geometric scaling for slider separation to match cutting paths
+        if slider_separation > 0 and root_offset >= 0 and not (root_offset == 0 and foam_depth == slider_separation):
+            D = slider_separation
+            O = root_offset
+            L = foam_depth
+            if L > D - O:
+                raise ValueError(f"Invalid geometry: foam depth {L}mm exceeds available space (D={D}mm - O={O}mm = {D-O}mm)")
+            o = O / D
+            l = L / D
+            t = o + l
+            alpha = 1 - o
+            beta = o
+            gamma = 1 - t
+            delta = t
+            det = alpha * delta - beta * gamma
+            if abs(det) < 1e-6:
+                raise ValueError(f"Invalid geometry: determinant is zero (D={D}, O={O}, L={L})")
+
+            scaled_desired_root = []
+            scaled_desired_tip = []
+            for (x_r, y_r), (x_t, y_t) in zip(desired_root_points, desired_tip_points):
+                machine_x_root = (delta * x_r - beta * x_t) / det
+                machine_a_tip = (-gamma * x_r + alpha * x_t) / det
+                machine_y_root = (delta * y_r - beta * y_t) / det
+                machine_z_tip = (-gamma * y_r + alpha * y_t) / det
+                scaled_desired_root.append((machine_x_root, machine_y_root))
+                scaled_desired_tip.append((machine_a_tip, machine_z_tip))
+            desired_root_points = scaled_desired_root
+            desired_tip_points = scaled_desired_tip
 
         # Store desired points for simulation
         self.desired_root_points = desired_root_points
@@ -807,7 +843,36 @@ class MainWindow(QMainWindow):
             desired_tip_thickness = original_max_t * tip_chord * (1 + tip_percent / 100)
             desired_root_points = gcodegen.get_airfoil_points(root_chord, desired_root_thickness, upper, lower)
             desired_tip_points = gcodegen.get_airfoil_points(tip_chord, desired_tip_thickness, upper, lower)
-            self.plotter.plot_3d_gcode_paths(points, length, desired_root_points, desired_tip_points)
+            # Apply geometric scaling for slider separation to match cutting paths
+            if slider_separation > 0 and root_offset >= 0 and not (root_offset == 0 and foam_depth == slider_separation):
+                D = slider_separation
+                O = root_offset
+                L = foam_depth
+                if L > D - O:
+                    raise ValueError(f"Invalid geometry: foam depth {L}mm exceeds available space (D={D}mm - O={O}mm = {D-O}mm)")
+                o = O / D
+                l = L / D
+                t = o + l
+                alpha = 1 - o
+                beta = o
+                gamma = 1 - t
+                delta = t
+                det = alpha * delta - beta * gamma
+                if abs(det) < 1e-6:
+                    raise ValueError(f"Invalid geometry: determinant is zero (D={D}, O={O}, L={L})")
+
+                scaled_desired_root = []
+                scaled_desired_tip = []
+                for (x_r, y_r), (x_t, y_t) in zip(desired_root_points, desired_tip_points):
+                    machine_x_root = (delta * x_r - beta * x_t) / det
+                    machine_a_tip = (-gamma * x_r + alpha * x_t) / det
+                    machine_y_root = (delta * y_r - beta * y_t) / det
+                    machine_z_tip = (-gamma * y_r + alpha * y_t) / det
+                    scaled_desired_root.append((machine_x_root, machine_y_root))
+                    scaled_desired_tip.append((machine_a_tip, machine_z_tip))
+                desired_root_points = scaled_desired_root
+                desired_tip_points = scaled_desired_tip
+            self.plotter.plot_3d_gcode_paths(points, length, desired_root_points, desired_tip_points, offset_x, offset_y, offset_z, offset_a)
         except Exception as e:
             QMessageBox.critical(self, "Visualization Error", f"Failed to create 3D G-code visualization: {e}")
 
