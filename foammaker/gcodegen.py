@@ -417,7 +417,7 @@ def parse_gcode_moves(gcode: str) -> List[dict]:
 def line(length: float, feedrate: float = config.POLYLINE_FEEDRATE, kerf: float = 0.0) -> str:
     """Generate G-code for straight horizontal line of given length."""
     # For kerf compensation, reduce length by kerf (since it's the width removed)
-    effective_length = max(0, length - kerf)
+    effective_length = max(0, length + kerf)
     lines = header(feedrate=feedrate)
     lines.append(f"(Straight Line: length={length:.1f}mm, kerf={kerf:.3f}mm, effective={effective_length:.3f}mm)")
     lines.append("G0 X0.000 Y0.000 Z0.000 A0.000")
@@ -439,7 +439,7 @@ def circle(diameter: float, num_points: int = 64, feedrate: float = config.POLYL
         points.append((x, y))
     # Apply kerf compensation
     if kerf > 0:
-        points = offset_points(points, kerf / 2, closed=True)
+        points = offset_points(points, -kerf / 2, closed=True) #offset outwards
     lines = header(feedrate=feedrate)
     lines.append(f"(Circle: diameter={diameter:.1f}mm, {num_points} points, kerf={kerf:.3f}mm)")
     center_y = radius
