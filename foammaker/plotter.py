@@ -201,13 +201,13 @@ class AirfoilPlotter:
         # 3D plot of cutting paths
         fig = plt.figure(figsize=(10, 8))
         ax = fig.add_subplot(111, projection='3d')
-        # Root path at span = 0
+        # Root path at span = -foam_depth/2 (face of block)
         if root_x:
-            span_r = [0] * len(root_x)
+            span_r = [-self.foam_depth / 2] * len(root_x)
             ax.plot(root_x, span_r, root_z, label='Root Cutting Path', color='blue')
-        # Tip path at span = length
+        # Tip path at span = -foam_depth/2 + length (maintain wingspan)
         if tip_x:
-            span_t = [length] * len(tip_x)
+            span_t = [-self.foam_depth / 2 + length] * len(tip_x)
             ax.plot(tip_x, span_t, tip_z, label='Tip Cutting Path', color='red')
         # Plot foam block wireframe
         vertices = np.array([
