@@ -8,7 +8,7 @@
   "tip_chord": "150.0",
   "root_thickness_change": "0.0",
   "tip_thickness_change": "0.0",
-  "span_length": "600.0",
+  "span_length": "500",
   "num_points": "100",
   "foam_width": "300.0",
   "foam_height": "40.0",
