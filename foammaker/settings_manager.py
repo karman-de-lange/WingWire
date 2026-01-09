@@ -40,6 +40,7 @@ class SettingsManager:
             "kerf_enable": True,
             "slider_separation": str(config.DEFAULT_SLIDER_SEPARATION),
             "root_offset": str(config.DEFAULT_ROOT_OFFSET),
+            "washout": str(config.DEFAULT_TIP_WASHOUT),
             "current_project_path": ""
         }
 

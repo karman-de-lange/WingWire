@@ -222,13 +222,13 @@ def _format_move(x: float = None, y: float = None, z: float = None, a: float = N
 
 
 
-def tapered_airfoil(root_chord: float, root_thickness: float, tip_chord: float, tip_thickness: float, length: float, foam_height: float, feedrate: float = config.TAPERED_FEEDRATE, wire_length: float = config.TAPERED_WIRE_LENGTH, dat_path: str = None, naca_code: str = None, num_points: int = 100, offset_x: float = 0.0, offset_y: float = 0.0, offset_z: float = 0.0, offset_a: float = 0.0, kerf: float = 0.0, foam_width: float = config.DEFAULT_FOAM_WIDTH, foam_depth: float = config.DEFAULT_FOAM_DEPTH, slider_separation: float = config.DEFAULT_SLIDER_SEPARATION, root_offset: float = config.DEFAULT_ROOT_OFFSET) -> str:
+def tapered_airfoil(root_chord: float, root_thickness: float, tip_chord: float, tip_thickness: float, length: float, foam_height: float, feedrate: float = config.TAPERED_FEEDRATE, wire_length: float = config.TAPERED_WIRE_LENGTH, dat_path: str = None, naca_code: str = None, num_points: int = 100, offset_x: float = 0.0, offset_y: float = 0.0, offset_z: float = 0.0, offset_a: float = 0.0, kerf: float = 0.0, foam_width: float = config.DEFAULT_FOAM_WIDTH, foam_depth: float = config.DEFAULT_FOAM_DEPTH, slider_separation: float = config.DEFAULT_SLIDER_SEPARATION, root_offset: float = config.DEFAULT_ROOT_OFFSET, washout: float = 0.0) -> str:
     """Generate G-code for tapered airfoil wing by cutting the wing outline."""
     # Assume root_points and tip_points are lists of (x, y) for root/tip
     # Interpolate/combine them into paired moves (existing logic)
     
     lines = header(feedrate=feedrate)
-    lines.append(f"(Tapered Airfoil: root_chord={root_chord:.1f} root_thickness={root_thickness:.1f} tip_chord={tip_chord:.1f} tip_thickness={tip_thickness:.1f} span={length:.1f})")
+    lines.append(f"(Tapered Airfoil: root_chord={root_chord:.1f} root_thickness={root_thickness:.1f} tip_chord={tip_chord:.1f} tip_thickness={tip_thickness:.1f} span={length:.1f} washout={washout:.1f}°)")
     if slider_separation > 0 and root_offset >= 0 and not (root_offset == 0 and foam_depth == slider_separation):
         lines.append(f"(Adjusted for slider separation: D={slider_separation:.1f}mm, O={root_offset:.1f}mm, L={foam_depth:.1f}mm)")
 
@@ -246,6 +246,15 @@ def tapered_airfoil(root_chord: float, root_thickness: float, tip_chord: float, 
     # Get root and tip points
     root_points = get_airfoil_points(root_chord, root_thickness, upper, lower, is_naca)
     tip_points = get_airfoil_points(tip_chord, tip_thickness, upper, lower, is_naca)
+
+    # Apply washout to tip profile
+    if washout != 0:
+        import math
+        theta = math.radians(-washout)  # clockwise rotation to reduce AoA
+        cx = tip_chord  # LE x position
+        cy = 0  # LE y position
+        tip_points = [(cx + (x - cx) * math.cos(theta) - (y - cy) * math.sin(theta),
+                       cy + (x - cx) * math.sin(theta) + (y - cy) * math.cos(theta)) for x, y in tip_points]
 
     # Apply geometric scaling for slider separation
     if slider_separation > 0 and root_offset >= 0 and not (root_offset == 0 and foam_depth == slider_separation):

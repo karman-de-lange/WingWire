@@ -151,6 +151,8 @@ class MainWindow(QMainWindow):
         dimensions_form.addRow("Thickness Change (%):", thickness_layout)
         self.length_input = QLineEdit(str(config.DEFAULT_SPAN_LENGTH))
         dimensions_form.addRow("Span Length (mm):", self.length_input)
+        self.washout_input = QLineEdit(str(config.DEFAULT_TIP_WASHOUT))
+        dimensions_form.addRow("Tip Washout Angle (degrees):", self.washout_input)
         dimensions_layout.addWidget(dimensions_group)
 
         tab_widget.addTab(dimensions_tab, "Wing Dimensions")
@@ -239,6 +241,7 @@ class MainWindow(QMainWindow):
         self.offset_y_input.textChanged.connect(self.debounce_on_airfoil)
         self.offset_z_input.textChanged.connect(self.debounce_on_airfoil)
         self.offset_a_input.textChanged.connect(self.debounce_on_airfoil)
+        self.washout_input.textChanged.connect(self.debounce_on_airfoil)
 
         # gcode view
         self.gcode_view = QTextEdit()
@@ -584,6 +587,10 @@ class MainWindow(QMainWindow):
             offset_a = float(self.offset_a_input.text())
         except Exception:
             offset_a = config.FALLBACK_OFFSET_A
+        try:
+            washout = float(self.washout_input.text())
+        except Exception:
+            washout = config.FALLBACK_TIP_WASHOUT
         if self.kerf_enable.isChecked():
             try:
                 kerf = float(self.kerf_input.text())
@@ -598,7 +605,7 @@ class MainWindow(QMainWindow):
                 kerf = config.FALLBACK_KERF
         else:
             kerf = 0.0
-        return feed, root_w, root_h_percent, tip_w, tip_h_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, kerf, slider_separation, root_offset
+        return feed, root_w, root_h_percent, tip_w, tip_h_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, kerf, slider_separation, root_offset, washout
 
     def on_select_dat(self):
         p, _ = QFileDialog.getOpenFileName(self, "Select Airfoil .dat File", str(Path.cwd()), "DAT files (*.dat);;All files (*)")
@@ -610,7 +617,7 @@ class MainWindow(QMainWindow):
             # Auto-generate G-code when file is selected
             self.on_airfoil()
 
-    def generate_gcode(self, feed, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, kerf, airfoil_type, naca_code, dat_path, slider_separation, root_offset, upper=None, lower=None, is_naca=False):
+    def generate_gcode(self, feed, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, kerf, airfoil_type, naca_code, dat_path, slider_separation, root_offset, upper=None, lower=None, is_naca=False, washout=0.0):
         if upper is None or lower is None:
             try:
                 if naca_code:
@@ -636,13 +643,13 @@ class MainWindow(QMainWindow):
 
         # Generate G-code for tapered airfoil wing
         g = gcodegen.tapered_airfoil(root_chord, desired_root_thickness, tip_chord, desired_tip_thickness, length, foam_thickness,
-                                           feedrate=feed, wire_length=wire_l,
-                                           dat_path=dat_path, naca_code=naca_code, num_points=num_points,
-                                           offset_x=offset_x, offset_y=offset_y, offset_z=offset_z, offset_a=offset_a, kerf=kerf,
-                                           slider_separation=slider_separation, root_offset=root_offset, foam_depth=foam_depth)
+                                            feedrate=feed, wire_length=wire_l,
+                                            dat_path=dat_path, naca_code=naca_code, num_points=num_points,
+                                            offset_x=offset_x, offset_y=offset_y, offset_z=offset_z, offset_a=offset_a, kerf=kerf,
+                                            slider_separation=slider_separation, root_offset=root_offset, foam_depth=foam_depth, washout=washout)
         return g, original_root_thickness, original_tip_thickness, desired_root_thickness, desired_tip_thickness
 
-    def update_calculations(self, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_width, foam_height, foam_depth, airfoil_type, num_points, original_root_thickness, original_tip_thickness, desired_root_thickness, desired_tip_thickness, kerf, slider_separation, root_offset):
+    def update_calculations(self, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_width, foam_height, foam_depth, airfoil_type, num_points, original_root_thickness, original_tip_thickness, desired_root_thickness, desired_tip_thickness, kerf, slider_separation, root_offset, washout):
         # Compute tip_offset and check validity
         tip_offset = slider_separation - root_offset - foam_depth
         warning = ""
@@ -653,14 +660,14 @@ class MainWindow(QMainWindow):
         # display calculations
         calc_text = f"Root Chord: {root_chord}mm, Original Thickness: {original_root_thickness:.1f}mm, Change: {root_percent:.1f}%, Final: {desired_root_thickness:.1f}mm\n" \
                     f"Tip Chord: {tip_chord}mm, Original Thickness: {original_tip_thickness:.1f}mm, Change: {tip_percent:.1f}%, Final: {desired_tip_thickness:.1f}mm\n" \
-                    f"Span: {length}mm, Wire Length: {wire_l}mm\n" \
+                    f"Span: {length}mm, Wire Length: {wire_l}mm, Tip Washout: {washout:.1f}°\n" \
                     f"Foam Block: {foam_width}x{foam_height}x{foam_depth} mm\n" \
                     f"Machine: Slider Separation: {slider_separation}mm, Root Offset: {root_offset}mm, Tip Offset: {tip_offset:.1f}mm\n" \
                     f"Airfoil: {airfoil_type}, Points: {num_points}, Kerf: {kerf:.3f}mm{warning}"
         self.calc_view.setText(calc_text)
 
     def on_airfoil(self):
-        feed, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, kerf, slider_separation, root_offset = self._params()
+        feed, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, kerf, slider_separation, root_offset, washout = self._params()
         # Store offsets for plotting
         self.offset_x = offset_x
         self.offset_y = offset_y
@@ -690,7 +697,7 @@ class MainWindow(QMainWindow):
             is_naca = False
 
         g, original_root_thickness, original_tip_thickness, desired_root_thickness, desired_tip_thickness = self.generate_gcode(
-            feed, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, kerf, airfoil_type, naca_code, dat_path, slider_separation, root_offset, upper, lower, is_naca
+            feed, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, kerf, airfoil_type, naca_code, dat_path, slider_separation, root_offset, upper, lower, is_naca, washout
         )
 
         # Adjust G-code to avoid rapid moves through the foam block
@@ -707,11 +714,20 @@ class MainWindow(QMainWindow):
         self.plotter.update_foam_dims(foam_width, foam_height, foam_depth)
         self.plotter.update_machine_dims(slider_separation, root_offset)
 
-        self.update_calculations(root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_width, foam_height, foam_depth, airfoil_type, num_points, original_root_thickness, original_tip_thickness, desired_root_thickness, desired_tip_thickness, kerf, slider_separation, root_offset)
+        self.update_calculations(root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_width, foam_height, foam_depth, airfoil_type, num_points, original_root_thickness, original_tip_thickness, desired_root_thickness, desired_tip_thickness, kerf, slider_separation, root_offset, washout)
 
         # Compute desired profiles for visualization
         desired_root_points = gcodegen.get_airfoil_points(root_chord, desired_root_thickness, upper, lower, is_naca)
         desired_tip_points = gcodegen.get_airfoil_points(tip_chord, desired_tip_thickness, upper, lower, is_naca)
+
+        # Apply washout to desired tip points for visualization
+        if washout != 0:
+            import math
+            theta = math.radians(-washout)  # clockwise rotation
+            cx = tip_chord  # LE x
+            cy = 0  # LE y
+            desired_tip_points = [(cx + (x - cx) * math.cos(theta) - (y - cy) * math.sin(theta),
+                                   cy + (x - cx) * math.sin(theta) + (y - cy) * math.cos(theta)) for x, y in desired_tip_points]
 
         # Apply geometric scaling for slider separation to match cutting paths
         if slider_separation > 0 and root_offset >= 0 and not (root_offset == 0 and foam_depth == slider_separation):
@@ -772,7 +788,7 @@ class MainWindow(QMainWindow):
 
     def on_visualize(self):
         try:
-            feed, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, kerf, slider_separation, root_offset = self._params()
+            feed, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, kerf, slider_separation, root_offset, washout = self._params()
             # Get points for root and tip airfoils
             airfoil_type = self.airfoil_type.currentText()
             naca_code = None
@@ -801,6 +817,14 @@ class MainWindow(QMainWindow):
                 
             root_points = gcodegen.get_airfoil_points(root_chord, desired_root_thickness, upper, lower)
             tip_points = gcodegen.get_airfoil_points(tip_chord, desired_tip_thickness, upper, lower)
+            # Apply washout to tip points
+            if washout != 0:
+                import math
+                theta = math.radians(-washout)
+                cx = tip_chord
+                cy = 0
+                tip_points = [(cx + (x - cx) * math.cos(theta) - (y - cy) * math.sin(theta),
+                               cy + (x - cx) * math.sin(theta) + (y - cy) * math.cos(theta)) for x, y in tip_points]
             if not root_points or not tip_points:
                 QMessageBox.warning(self, "Visualization Error", "No valid airfoil points to visualize")
                 return
@@ -812,7 +836,7 @@ class MainWindow(QMainWindow):
 
     def on_visualize_gcode(self):
         try:
-            feed, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, kerf, slider_separation, root_offset = self._params()
+            feed, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, kerf, slider_separation, root_offset, washout = self._params()
             # Use the G-code from the text edit widget
             g = self.gcode_view.toPlainText().strip()
             if not g:
@@ -843,6 +867,14 @@ class MainWindow(QMainWindow):
             desired_tip_thickness = original_max_t * tip_chord * (1 + tip_percent / 100)
             desired_root_points = gcodegen.get_airfoil_points(root_chord, desired_root_thickness, upper, lower)
             desired_tip_points = gcodegen.get_airfoil_points(tip_chord, desired_tip_thickness, upper, lower)
+            # Apply washout to desired tip points
+            if washout != 0:
+                import math
+                theta = math.radians(-washout)
+                cx = tip_chord
+                cy = 0
+                desired_tip_points = [(cx + (x - cx) * math.cos(theta) - (y - cy) * math.sin(theta),
+                                       cy + (x - cx) * math.sin(theta) + (y - cy) * math.cos(theta)) for x, y in desired_tip_points]
             # Apply geometric scaling for slider separation to match cutting paths
             if slider_separation > 0 and root_offset >= 0 and not (root_offset == 0 and foam_depth == slider_separation):
                 D = slider_separation
@@ -885,7 +917,7 @@ class MainWindow(QMainWindow):
 
         # Start simulation
         try:
-            feed, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, kerf, slider_separation, root_offset = self._params()
+            feed, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, kerf, slider_separation, root_offset, washout = self._params()
             gcode_text = self.gcode_view.toPlainText().strip()
             if not gcode_text:
                 QMessageBox.warning(self, "Simulation Error", "No G-code to simulate")
@@ -944,6 +976,7 @@ class MainWindow(QMainWindow):
                 "kerf_enable": self.kerf_enable.isChecked(),
                 "slider_separation": self.slider_separation_input.text(),
                 "root_offset": self.root_offset_input.text(),
+                "washout": self.washout_input.text(),
                 "current_project_path": self.settings_manager.get_current_project_path() or ""
             }
             self.settings_manager.save_settings(settings)
@@ -979,6 +1012,7 @@ class MainWindow(QMainWindow):
             self.kerf_enable.setChecked(settings.get("kerf_enable", True))
             self.slider_separation_input.setText(settings.get("slider_separation", str(config.DEFAULT_SLIDER_SEPARATION)))
             self.root_offset_input.setText(settings.get("root_offset", str(config.DEFAULT_ROOT_OFFSET)))
+            self.washout_input.setText(settings.get("washout", str(config.DEFAULT_TIP_WASHOUT)))
             self.slider_separation_input.setText(settings.get("slider_separation", str(config.DEFAULT_SLIDER_SEPARATION)))
             self.root_offset_input.setText(settings.get("root_offset", str(config.DEFAULT_ROOT_OFFSET)))
             # Update airfoil type to refresh UI
@@ -1020,6 +1054,7 @@ class MainWindow(QMainWindow):
             self.offset_a_input.setText(settings.get("offset_a", str(config.DEFAULT_OFFSET_A)))
             self.slider_separation_input.setText(settings.get("slider_separation", str(config.DEFAULT_SLIDER_SEPARATION)))
             self.root_offset_input.setText(settings.get("root_offset", str(config.DEFAULT_ROOT_OFFSET)))
+            self.washout_input.setText(settings.get("washout", str(config.DEFAULT_TIP_WASHOUT)))
             self.current_project_path = settings.get("current_project_path") or None
             # Update airfoil type to refresh UI
             self.on_airfoil_type_changed(self.airfoil_type.currentText())
@@ -1069,10 +1104,13 @@ class MainWindow(QMainWindow):
                 "offset_a": self.offset_a_input.text(),
                 "kerf": self.kerf_input.text(),
                 "kerf_units": self.kerf_units.currentText(),
-                "kerf_enable": self.kerf_enable.isChecked()
+                "kerf_enable": self.kerf_enable.isChecked(),
+                "slider_separation": self.slider_separation_input.text(),
+                "root_offset": self.root_offset_input.text(),
+                "washout": self.washout_input.text()
             }
             self.settings_manager.save_project(settings, project_name)
-            self.current_project_path = path
+            self.current_project_path = current_path
             self.status_label.setText(f"Project saved to {project_name}")
         except Exception as e:
             self.status_label.setText(f"Error saving project: {e}")
@@ -1107,7 +1145,8 @@ class MainWindow(QMainWindow):
                 "kerf_units": self.kerf_units.currentText(),
                 "kerf_enable": self.kerf_enable.isChecked(),
                 "slider_separation": self.slider_separation_input.text(),
-                "root_offset": self.root_offset_input.text()
+                "root_offset": self.root_offset_input.text(),
+                "washout": self.washout_input.text()
             }
             self.settings_manager.save_project(settings, project_name)
             self.status_label.setText(f"Project saved to {project_name}")
@@ -1151,6 +1190,7 @@ class MainWindow(QMainWindow):
             self.kerf_input.setText(settings.get("kerf", str(config.DEFAULT_KERF)))
             self.kerf_units.setCurrentText(settings.get("kerf_units", config.DEFAULT_KERF_UNITS))
             self.kerf_enable.setChecked(settings.get("kerf_enable", True))
+            self.washout_input.setText(settings.get("washout", str(config.DEFAULT_TIP_WASHOUT)))
             # Update airfoil type and regenerate
             self.on_airfoil_type_changed(self.airfoil_type.currentText())
             self.status_label.setText(f"Project loaded from {project_name}")
