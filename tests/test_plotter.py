@@ -57,18 +57,20 @@ class TestAirfoilPlotter(unittest.TestCase):
     @patch('foammaker.plotter.plt.Rectangle')
     def test_update_2d_airfoil_plots_with_fixed_limits(self, mock_rect):
         points = [(0, 0, 0, 0, 'G0'), (100, 20, 10, 50, 'G1')]
-        xlim_root = (0, 200)
-        ylim_root = (0, 100)
-        xlim_tip = (0, 150)
-        ylim_tip = (0, 80)
+        desired_root_points = [(0, 0), (100, 20)]
+        desired_tip_points = [(0, 0), (50, 10)]
+        full_root_xlim = (0, 200)
+        full_root_ylim = (0, 100)
+        full_tip_xlim = (0, 150)
+        full_tip_ylim = (0, 80)
 
-        self.plotter.update_2d_airfoil_plots(points, xlim_root, ylim_root, xlim_tip, ylim_tip)
+        self.plotter.update_2d_airfoil_plots(points, desired_root_points, desired_tip_points, full_root_xlim, full_root_ylim, full_tip_xlim, full_tip_ylim)
 
         # Check that fixed limits are used
         mock_ax_root = self.mock_root_figure.add_subplot.return_value
         mock_ax_tip = self.mock_tip_figure.add_subplot.return_value
-        mock_ax_root.set_xlim.assert_called_with(xlim_root[0] - 20.0, xlim_root[1] + 20.0)  # with padding
-        mock_ax_root.set_ylim.assert_called_with(ylim_root[0] - 10.0, ylim_root[1] + 10.0)
+        mock_ax_root.set_xlim.assert_called_with(full_root_xlim[0] - 20.0, full_root_xlim[1] + 20.0)  # with padding
+        mock_ax_root.set_ylim.assert_called_with(full_root_ylim[0] - 10.0, full_root_ylim[1] + 10.0)
 
     @patch('foammaker.plotter.plt.figure')
     @patch('foammaker.plotter.plt.show')

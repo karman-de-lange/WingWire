@@ -222,7 +222,7 @@ def _format_move(x: float = None, y: float = None, z: float = None, a: float = N
 
 
 
-def tapered_airfoil(root_chord: float, root_thickness: float, tip_chord: float, tip_thickness: float, length: float, foam_height: float, feedrate: float = config.TAPERED_FEEDRATE, wire_length: float = config.TAPERED_WIRE_LENGTH, dat_path: str = None, naca_code: str = None, num_points: int = 100, offset_x: float = 0.0, offset_y: float = 0.0, offset_z: float = 0.0, offset_a: float = 0.0, kerf: float = 0.0, foam_width: float = config.DEFAULT_FOAM_WIDTH, foam_depth: float = config.DEFAULT_FOAM_DEPTH, slider_separation: float = config.DEFAULT_SLIDER_SEPARATION, root_offset: float = config.DEFAULT_ROOT_OFFSET, washout: float = 0.0) -> str:
+def tapered_airfoil(root_chord: float, root_thickness: float, tip_chord: float, tip_thickness: float, length: float, foam_height: float, feedrate: float = config.TAPERED_FEEDRATE, wire_length: float = config.TAPERED_WIRE_LENGTH, dat_path: str = None, naca_code: str = None, num_points: int = 100, offset_x: float = 0.0, offset_y: float = 0.0, offset_z: float = 0.0, offset_a: float = 0.0, kerf: float = 0.0, foam_width: float = config.DEFAULT_FOAM_WIDTH, foam_depth: float = config.DEFAULT_FOAM_DEPTH, slider_separation: float = config.DEFAULT_SLIDER_SEPARATION, root_offset: float = config.DEFAULT_ROOT_OFFSET, washout: float = 0.0, wing_type: str = "Right") -> str:
     """Generate G-code for tapered airfoil wing by cutting the wing outline."""
     # Assume root_points and tip_points are lists of (x, y) for root/tip
     # Interpolate/combine them into paired moves (existing logic)
@@ -288,6 +288,14 @@ def tapered_airfoil(root_chord: float, root_thickness: float, tip_chord: float, 
             scaled_tip_points.append((machine_a_tip, machine_z_tip))
         root_points = scaled_root_points
         tip_points = scaled_tip_points
+
+    # Apply wing type axis swapping
+    if wing_type == "Left":
+        # For left wing: root uses A,Z; tip uses X,Y
+        # Swap root and tip points
+        root_points, tip_points = tip_points, root_points
+        # Swap offsets accordingly
+        offset_x, offset_y, offset_z, offset_a = offset_a, offset_z, offset_y, offset_x
 
     # Apply kerf compensation (offset outward by kerf/2)
     if kerf > 0:

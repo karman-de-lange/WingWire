@@ -13,15 +13,16 @@
   "foam_width": "400.0",
   "foam_height": "30",
   "foam_depth": "600",
-  "offset_x": "10",
+  "offset_x": "15",
   "offset_y": "3",
   "offset_z": "3",
-  "offset_a": "10",
+  "offset_a": "15",
   "kerf": "2",
   "kerf_units": "mm",
   "kerf_enable": true,
   "slider_separation": "900.0",
   "root_offset": "150.0",
   "washout": "2",
+  "wing_type": "Left",
   "current_project_path": "C:\\Development\\FoamCutter\\projects\\FlyingWing.json"
 }

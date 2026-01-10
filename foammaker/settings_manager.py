@@ -41,6 +41,7 @@ class SettingsManager:
             "slider_separation": str(config.DEFAULT_SLIDER_SEPARATION),
             "root_offset": str(config.DEFAULT_ROOT_OFFSET),
             "washout": str(config.DEFAULT_TIP_WASHOUT),
+            "wing_type": config.DEFAULT_WING_TYPE,
             "current_project_path": ""
         }
 
