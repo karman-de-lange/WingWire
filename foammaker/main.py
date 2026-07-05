@@ -1386,15 +1386,14 @@ class MainWindow(QMainWindow):
 
 
 def main():
-    # Set application identity *before* creating QApplication.
-    # This helps macOS show "FoamCutter" instead of "Python" in the menu bar
-    # and App Switcher (especially when running via `python`).
+    # Set core application identity *before* creating QApplication.
+    # This is important for macOS to influence the menu bar / process name.
     from PySide6.QtCore import QCoreApplication
     QCoreApplication.setApplicationName("FoamCutter")
-    QCoreApplication.setApplicationDisplayName("FoamCutter")
     QCoreApplication.setOrganizationName("FoamCutter")
 
-    # macOS-specific: try to override the process name shown in menu bar / cmd-tab
+    # macOS-specific hack: try to set the process name early
+    # (affects menu bar and App Switcher when running via python)
     try:
         import ctypes
         ctypes.CDLL(None).setprogname(b"FoamCutter")
@@ -1402,7 +1401,8 @@ def main():
         pass
 
     app = QApplication(sys.argv)
-    # Also set on the instance (good for other platforms + consistency)
+
+    # Set display name on the QApplication instance
     app.setApplicationName("FoamCutter")
     app.setApplicationDisplayName("FoamCutter")
     app.setOrganizationName("FoamCutter")
