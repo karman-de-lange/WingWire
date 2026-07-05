@@ -181,9 +181,7 @@ class AirfoilPlotter:
                 canvas.draw()
             return
 
-        root_path, tip_path = gcodegen.foam_face_paths_from_move_points(
-            move_points, wing_type=wing_type,
-        )
+        root_path, tip_path = gcodegen.foam_face_paths_from_move_points(move_points)
         panels = (
             (self.root_figure, self.root_canvas, "Root face", root_path,
              workpiece_root_points, full_root_xlim, full_root_ylim),
@@ -403,9 +401,11 @@ class AirfoilPlotter:
         y_root = -length / 2
         x_root, z_root = zip(*root_points)
         y_tip = length / 2
-        shift_x = root_chord - tip_chord
         x_tip, z_tip = zip(*tip_points)
-        x_tip_shifted = [x + shift_x for x in x_tip]
+        # Align on trailing edge (TE at x=0 for both profiles after _normalize_and_flip).
+        # This gives a straight trailing edge; the root LE protrudes on the high-x side.
+        # (Previously shifted tip by root_chord - tip_chord which aligned leading edges instead.)
+        x_tip_shifted = list(x_tip)
         n = len(x_root)
         X = np.array([x_root, x_tip_shifted])
         Y = np.array([[y_root] * n, [y_tip] * n])

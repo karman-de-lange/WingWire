@@ -1087,25 +1087,26 @@ def gcode_cut_paths_for_foam_faces(
 ) -> Tuple[List[Tuple[float, float, str]], List[Tuple[float, float, str]]]:
     """Map parsed G-code axes to root/tip foam-face plot panels.
 
-    Right wing: root carriage drives X/Y, tip carriage drives A/Z.
-    Left wing: G-code swaps those carriages, so panels swap too.
+    Always direct: xy -> root panel, az -> tip panel.
+    (Left wing G-code content is already swapped by the generator.)
     """
     xy_path, az_path = foam_face_paths_from_gcode(gcode)
-    if wing_type == "Left":
-        return az_path, xy_path
     return xy_path, az_path
 
 
 def foam_face_paths_from_move_points(
     points: List[Tuple[float, float, float, float, str]],
-    *,
-    wing_type: str = "Right",
 ) -> Tuple[List[Tuple[float, float, str]], List[Tuple[float, float, str]]]:
-    """Map parsed move tuples to root/tip foam-face plot panels."""
+    """Map parsed move tuples to root/tip foam-face plot panels.
+
+    Always direct mapping: xy data from G-code -> root panel,
+    az data -> tip panel.
+    When G-code was generated for Left wing, the content written to X/Y vs A/Z
+    is already swapped (carriage swap), so panels automatically receive the
+    correct swapped profiles/paths for visualization.
+    """
     xy_path = [(x, y, t) for x, y, _z, _a, t in points]
     az_path = [(a, z, t) for _x, _y, z, a, t in points]
-    if wing_type == "Left":
-        return az_path, xy_path
     return xy_path, az_path
 
 

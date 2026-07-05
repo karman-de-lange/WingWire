@@ -985,8 +985,9 @@ class MainWindow(QMainWindow):
                 tip_points = [(cx + (x - cx) * math.cos(theta) - (y - cy) * math.sin(theta),
                                cy + (x - cx) * math.sin(theta) + (y - cy) * math.cos(theta)) for x, y in tip_points]
 
-            # For Left wing: swap root and tip places (profiles + in 3D)
-            if wing_type == "Left":
+            # Swap for Right so that Left and Right have opposite span directions in 3D
+            # (inboard at opposite ends of the Y axis). This prevents left/right from appearing swopped.
+            if wing_type == "Right":
                 root_points, tip_points = tip_points, root_points
                 root_chord, tip_chord = tip_chord, root_chord
 
@@ -994,8 +995,7 @@ class MainWindow(QMainWindow):
                 QMessageBox.warning(self, "Visualization Error", "No valid airfoil points to visualize")
                 return
             profile_name = f"NACA {naca_code}" if naca_code else (Path(self.selected_dat).stem if self.selected_dat else "Clark-Y")
-            if wing_type == "Left":
-                profile_name = f"{profile_name} (Left)"
+            profile_name = f"{profile_name} ({wing_type})"
             self.plotter.plot_3d_wing_surface(root_points, tip_points, root_chord, tip_chord, length, profile_name)
             self.status_label.setText("3D wing visualization opened")
         except Exception as e:
@@ -1387,6 +1387,9 @@ class MainWindow(QMainWindow):
 
 def main():
     app = QApplication(sys.argv)
+    app.setApplicationName("FoamCutter")
+    app.setApplicationDisplayName("FoamCutter")
+    app.setOrganizationName("FoamCutter")
 
     # Force light appearance (removes macOS dark mode / dark theme)
     app.setStyle("Fusion")
