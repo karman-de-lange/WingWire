@@ -1,7 +1,7 @@
 {
   "airfoil_type": "File-based",
   "naca_code": "2412",
-  "selected_dat": "C:/Development/FoamCutter/Airfoils/mh45_Lednicer.DAT",
+  "selected_dat": "k3.dat",
   "feedrate": "40",
   "wire_length": "900.0",
   "root_chord": "262",
@@ -23,5 +23,8 @@
   "slider_separation": "900.0",
   "root_offset": "150.0",
   "washout": "2",
-  "wing_type": "Left"
+  "wing_type": "Left",
+  "cut_mode": "Both (Upper then Lower)",
+  "lightning_holes": "",
+  "spars": ""
 }

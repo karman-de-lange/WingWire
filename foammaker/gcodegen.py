@@ -223,10 +223,28 @@ def header(feedrate: float = config.HEADER_FEEDRATE) -> List[str]:
 
 
 def footer() -> List[str]:
-    return [
-        "G0 X0.000 Y0.000 Z0.000 A0.000",
-        "M5"
-    ]
+    return ["M5"]
+
+
+def _append_safe_home(lines: List[str], foam_width: float, foam_height: float,
+                      current_x: float, current_y: float, current_z: float, current_a: float
+                      ) -> Tuple[float, float, float, float]:
+    """Return to machine home without passing through the foam block."""
+    safe = _safe_travel_height(foam_height)
+    if _inside_foam_block(current_y, current_z, foam_height):
+        lines.append(_g0_move(y=safe, z=safe))
+        current_y = current_z = safe
+    block_end = max(foam_width, current_x, current_a)
+    if abs(current_x - block_end) > 1e-6 or abs(current_a - block_end) > 1e-6:
+        lines.append(_g0_move(x=block_end, a=block_end))
+        current_x = current_a = block_end
+    if current_y > 1e-6 or current_z > 1e-6:
+        lines.append(_g0_move(y=0, z=0))
+        current_y = current_z = 0.0
+    if abs(current_x) > 1e-6 or abs(current_a) > 1e-6:
+        lines.append(_g0_move(x=0, a=0))
+        current_x = current_a = 0.0
+    return current_x, current_y, current_z, current_a
 
 
 def _coords_string(x: float = None, y: float = None, z: float = None, a: float = None, f: float = None) -> str:
@@ -256,6 +274,51 @@ def _g1_move(x: float = None, y: float = None, z: float = None, a: float = None,
 
 def _safe_travel_height(foam_height: float) -> float:
     return foam_height + config.RAPID_CLEARANCE
+
+
+def _inside_foam_block(y: float, z: float, foam_height: float) -> bool:
+    """True when Y or Z is inside the foam block thickness envelope (0..foam_height)."""
+    eps = 1e-6
+    return (-eps <= y <= foam_height + eps) or (-eps <= z <= foam_height + eps)
+
+
+def _append_staged_rapid(lines: List[str], x: float, a: float, foam_width: float, foam_height: float,
+                         current_x: float, current_y: float, current_z: float, current_a: float
+                         ) -> Tuple[float, float, float, float]:
+    """Rapid to (x, a) at safe height without passing through the foam block interior."""
+    safe = _safe_travel_height(foam_height)
+    on_bed = current_y <= 1e-6 and current_z <= 1e-6
+    if on_bed and _inside_foam_block(current_y, current_z, foam_height):
+        # Travel along the machine bed to the far corner, then raise — never diagonally through foam
+        block_end = max(foam_width, x, a, current_x, current_a)
+        if abs(current_x - block_end) > 1e-6 or abs(current_a - block_end) > 1e-6:
+            lines.append(_g0_move(x=block_end, a=block_end))
+            current_x = current_a = block_end
+        lines.append(_g0_move(y=safe, z=safe))
+        current_y = current_z = safe
+    elif _inside_foam_block(current_y, current_z, foam_height):
+        # Vertical retract from a cut surface before any horizontal rapid
+        lines.append(_g0_move(y=safe, z=safe))
+        current_y = current_z = safe
+    if abs(current_x - x) > 1e-6 or abs(current_a - a) > 1e-6:
+        lines.append(_g0_move(x=x, a=a))
+        current_x, current_a = x, a
+    return current_x, current_y, current_z, current_a
+
+
+def _append_retract_and_exit(lines: List[str], x_end: float, a_end: float, foam_width: float,
+                             foam_height: float, current_x: float, current_y: float,
+                             current_z: float, current_a: float) -> Tuple[float, float, float, float]:
+    """Retract vertically, travel to block end, return along the outside at safe height."""
+    safe = _safe_travel_height(foam_height)
+    if _inside_foam_block(current_y, current_z, foam_height):
+        lines.append(_g0_move(y=safe, z=safe))
+        current_y = current_z = safe
+    block_end = max(foam_width, current_x, x_end, current_a, a_end)
+    if abs(current_x - block_end) > 1e-6 or abs(current_a - block_end) > 1e-6:
+        lines.append(_g0_move(x=block_end, a=block_end))
+        current_x = current_a = block_end
+    return current_x, current_y, current_z, current_a
 
 
 def _format_move(x: float = None, y: float = None, z: float = None, a: float = None, f: float = None, foam_width: float = config.DEFAULT_FOAM_WIDTH, foam_height: float = config.DEFAULT_FOAM_HEIGHT, foam_depth: float = config.DEFAULT_FOAM_DEPTH, current_x: float = 0.0, current_y: float = 0.0, current_z: float = 0.0, current_a: float = 0.0) -> str:
@@ -332,40 +395,42 @@ def _apply_profile_transforms(root_points, tip_points, tip_chord, washout, slide
 
 
 def _append_profile_pass(lines, root_points, tip_points, feedrate, foam_width, foam_height, foam_depth, label: str,
-                         close_loop: bool = False) -> Tuple[float, float, float, float]:
+                         close_loop: bool = False,
+                         current_x: float = 0.0, current_y: float = 0.0,
+                         current_z: float = 0.0, current_a: float = 0.0) -> Tuple[float, float, float, float]:
     """Append one coordinated root/tip cutting pass with rapids outside the foam block."""
     lines.append(f"({label})")
     x0, y0 = root_points[0]
     a0, z0 = tip_points[0]
     x_end, y_end = root_points[-1]
     a_end, z_end = tip_points[-1]
-    safe_y = _safe_travel_height(foam_height)
-    safe_z = _safe_travel_height(foam_height)
 
-    # Home — outside foam block
-    lines.append(_g0_move(x=0, y=0, z=0, a=0))
+    # Rapid above block to approach position (staged: raise first, then travel in X/A)
+    current_x, current_y, current_z, current_a = _append_staged_rapid(
+        lines, x0, a0, foam_width, foam_height, current_x, current_y, current_z, current_a
+    )
 
-    # Rapid above block to TE approach position (never through the core)
-    lines.append(_g0_move(x=x0, y=safe_y, z=safe_z, a=a0))
-
-    # Plunge at block edge to surface start (vertical entry at TE)
-    lines.append(_g1_move(x=x0, y=y0, z=z0, a=a0, f=feedrate))
+    # Vertical plunge at block edge only — never a diagonal move through the core
+    lines.append(_g1_move(y=y0, z=z0, f=feedrate))
+    current_y, current_z = y0, z0
 
     # Cut along surface only
     for i, (x, y) in enumerate(root_points[1:], 1):
         a, z = tip_points[i]
         lines.append(_g1_move(x=x, y=y, z=z, a=a, f=feedrate))
+        current_x, current_y, current_z, current_a = x, y, z, a
 
     if close_loop:
         lines.append(_g1_move(x=x0, y=y0, z=z0, a=a0, f=feedrate))
+        current_x, current_y, current_z, current_a = x0, y0, z0, a0
 
-    # Retract at LE/trailing end — straight up, still at chord end (not through core)
-    lines.append(_g0_move(x=x_end, y=safe_y, z=safe_z, a=a_end))
+    # Retract, exit to block end, stay at safe height for next pass
+    current_x, current_y, current_z, current_a = _append_retract_and_exit(
+        lines, x_end, a_end, foam_width, foam_height,
+        current_x, current_y, current_z, current_a
+    )
 
-    # Return above block to TE side for next pass
-    lines.append(_g0_move(x=0, y=safe_y, z=safe_z, a=0))
-
-    return 0.0, safe_y, safe_z, 0.0
+    return current_x, current_y, current_z, current_a
 
 
 def _circle_points(cx: float, cy: float, radius: float, num_points: int = 16) -> List[Point]:
@@ -474,6 +539,7 @@ def tapered_airfoil(root_chord: float, root_thickness: float, tip_chord: float, 
         passes.append(("upper", "Upper surface pass - cut 1 of 2", False))
         passes.append(("lower", "Lower surface pass - cut 2 of 2", False))
 
+    pos = (0.0, 0.0, 0.0, 0.0)
     for surface, label, close_loop in passes:
         root_pts, tip_pts = _profile_points_for_surface(
             root_chord, root_thickness, tip_chord, tip_thickness, upper, lower, surface
@@ -482,7 +548,10 @@ def tapered_airfoil(root_chord: float, root_thickness: float, tip_chord: float, 
             root_pts, tip_pts, tip_chord, washout, slider_separation, root_offset, foam_depth,
             wing_type, kerf, offset_x, offset_y, offset_z, offset_a, closed=close_loop
         )
-        _append_profile_pass(lines, root_pts, tip_pts, feedrate, foam_width, foam_height, foam_depth, label, close_loop)
+        pos = _append_profile_pass(
+            lines, root_pts, tip_pts, feedrate, foam_width, foam_height, foam_depth, label, close_loop,
+            current_x=pos[0], current_y=pos[1], current_z=pos[2], current_a=pos[3],
+        )
 
     if lightning_holes:
         lines.extend(cut_lightning_holes(
@@ -495,6 +564,7 @@ def tapered_airfoil(root_chord: float, root_thickness: float, tip_chord: float, 
             slot_width=spar_slot_width, feedrate=feedrate, foam_width=foam_width, foam_depth=foam_depth
         ))
 
+    _append_safe_home(lines, foam_width, foam_height, pos[0], pos[1], pos[2], pos[3])
     lines += footer()
     return "\n".join(lines) + "\n"
 

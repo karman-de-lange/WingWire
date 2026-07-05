@@ -10,7 +10,7 @@ from matplotlib.figure import Figure
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from PySide6 import QtWidgets, QtCore, QtGui
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
-                                   QHBoxLayout, QPushButton, QLabel, QLineEdit, QTextEdit, QFileDialog, QSplitter, QGroupBox, QFormLayout, QStyle, QTabWidget, QInputDialog, QScrollArea, QMessageBox, QCheckBox, QDockWidget)
+                                   QHBoxLayout, QPushButton, QLabel, QLineEdit, QTextEdit, QFileDialog, QSplitter, QGroupBox, QFormLayout, QStyle, QTabWidget, QInputDialog, QScrollArea, QMessageBox, QCheckBox, QDockWidget, QToolButton, QComboBox, QSizePolicy)
 from PySide6.QtGui import QAction
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QIcon, QPainter, QPixmap, QFont
@@ -20,6 +20,59 @@ from . import config
 from . import plotter
 from . import simulation
 from . import settings_manager
+
+
+class CollapsibleSection(QWidget):
+    """ImGui-style collapsible section for the options panel."""
+
+    def __init__(self, title: str, expanded: bool = True, parent=None):
+        super().__init__(parent)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+
+        header = QWidget()
+        header.setObjectName("section_header")
+        header_layout = QHBoxLayout(header)
+        header_layout.setContentsMargins(4, 4, 4, 4)
+        header_layout.setSpacing(4)
+        self._toggle = QToolButton()
+        self._toggle.setObjectName("section_toggle")
+        self._toggle.setArrowType(Qt.DownArrow if expanded else Qt.RightArrow)
+        self._toggle.setFixedSize(16, 16)
+        self._toggle.clicked.connect(self._on_toggle)
+        header_layout.addWidget(self._toggle)
+        self._title = QLabel(title)
+        self._title.setObjectName("section_title")
+        header_layout.addWidget(self._title)
+        header_layout.addStretch()
+        outer.addWidget(header)
+
+        self._body = QWidget()
+        self._body_layout = QVBoxLayout(self._body)
+        self._body_layout.setContentsMargins(8, 2, 6, 6)
+        self._body_layout.setSpacing(4)
+        outer.addWidget(self._body)
+        self._expanded = expanded
+        self._body.setVisible(expanded)
+
+    def _on_toggle(self):
+        self._expanded = not self._expanded
+        self._body.setVisible(self._expanded)
+        self._toggle.setArrowType(Qt.DownArrow if self._expanded else Qt.RightArrow)
+        if self._expanded:
+            QTimer.singleShot(0, self._scroll_into_view)
+
+    def _scroll_into_view(self):
+        parent = self.parentWidget()
+        while parent is not None:
+            if isinstance(parent, QScrollArea):
+                parent.ensureWidgetVisible(self, 0, 32)
+                break
+            parent = parent.parentWidget()
+
+    def body_layout(self) -> QVBoxLayout:
+        return self._body_layout
 
 
 class MainWindow(QMainWindow):
@@ -40,84 +93,87 @@ class MainWindow(QMainWindow):
         self.initialize_managers()
         self.initialize_app()
 
+    def _compact_form(self) -> QFormLayout:
+        form = QFormLayout()
+        form.setContentsMargins(0, 0, 0, 0)
+        form.setSpacing(4)
+        form.setFieldGrowthPolicy(QFormLayout.ExpandingFieldsGrow)
+        form.setLabelAlignment(Qt.AlignLeft)
+        return form
+
+    def _pair_row(self, label_a: str, widget_a, label_b: str, widget_b) -> QWidget:
+        row = QWidget()
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
+        layout.addWidget(QLabel(label_a))
+        layout.addWidget(widget_a, stretch=1)
+        layout.addWidget(QLabel(label_b))
+        layout.addWidget(widget_b, stretch=1)
+        return row
+
     def create_ui_tabs(self):
-        # selected dat file
         self.dat_label = QLabel("Using Clark-Y (default)")
+        self.dat_label.setObjectName("hint_label")
         self.status_label = QLabel("Ready")
+        self.status_label.hide()
         self.calc_view = QLabel()
         self.calc_view.setWordWrap(True)
+        self.calc_view.setObjectName("calc_label")
 
-        # Dynamic airfoil parameters will be added to airfoil tab
+        panel = QWidget()
+        panel.setObjectName("options_panel")
+        panel_layout = QVBoxLayout(panel)
+        panel_layout.setContentsMargins(4, 4, 4, 4)
+        panel_layout.setSpacing(2)
 
-        # Create Tab Widget for Parameters
-        tab_widget = QTabWidget()
-
-        # Airfoil Selection Tab
-        airfoil_tab = QWidget()
-        airfoil_layout = QVBoxLayout(airfoil_tab)
-        # Airfoil type selection
-        airfoil_row = QHBoxLayout()
-        airfoil_row.setSpacing(5)
-        airfoil_row.addWidget(QLabel("Airfoil Type:"))
-        from PySide6.QtWidgets import QComboBox
+        # --- Airfoil ---
+        airfoil_section = CollapsibleSection("Airfoil", expanded=True)
+        airfoil_form = self._compact_form()
         self.airfoil_type = QComboBox()
         self.airfoil_type.addItems(["NACA", "File-based"])
         self.airfoil_type.setCurrentText("File-based")
         self.airfoil_type.currentTextChanged.connect(self.on_airfoil_type_changed)
-        airfoil_row.addWidget(self.airfoil_type)
-        airfoil_row.addStretch()
-        airfoil_layout.addLayout(airfoil_row)
-        # Dynamic inputs layout
-        self.dynamic_layout = QHBoxLayout()
-        self.dynamic_layout.setSpacing(5)
-        # NACA and file inputs
-        self.naca_label = QLabel("NACA Code:")
+        airfoil_form.addRow("Type", self.airfoil_type)
         self.naca_input = QLineEdit(config.DEFAULT_NACA_CODE)
-        self.file_label = QLabel("File Path:")
+        self.naca_row = QWidget()
+        naca_layout = QHBoxLayout(self.naca_row)
+        naca_layout.setContentsMargins(0, 0, 0, 0)
+        naca_layout.addWidget(QLabel("NACA"))
+        naca_layout.addWidget(self.naca_input)
+        self.naca_row.hide()
+        airfoil_form.addRow(self.naca_row)
         self.file_input = QLineEdit("")
         self.selected_dat = config.DEFAULT_DAT_FILE
-        # Add to dynamic layout
-        self.dynamic_layout.addWidget(self.naca_label)
-        self.dynamic_layout.addWidget(self.naca_input)
-        self.dynamic_layout.addWidget(self.file_label)
-        self.dynamic_layout.addWidget(self.file_input)
-        # Initially hide NACA widgets
-        self.naca_label.hide()
-        self.naca_input.hide()
-        airfoil_layout.addLayout(self.dynamic_layout)
-        tab_widget.addTab(airfoil_tab, "Airfoil Selection")
+        airfoil_form.addRow("File", self.file_input)
+        airfoil_section.body_layout().addLayout(airfoil_form)
+        airfoil_section.body_layout().addWidget(self.dat_label)
+        panel_layout.addWidget(airfoil_section)
 
-        # Cutting Parameters Tab
-        cutting_tab = QWidget()
-        cutting_layout = QVBoxLayout(cutting_tab)
-        cutting_group = QGroupBox("Cutting Parameters")
-        cutting_hbox = QHBoxLayout(cutting_group)
-        # Left column
-        left_form = QFormLayout()
+        # --- Cutting ---
+        cutting_section = CollapsibleSection("Cutting", expanded=True)
+        cutting_form = self._compact_form()
         self.feed_input = QLineEdit(str(config.DEFAULT_FEEDRATE))
-        left_form.addRow("Feedrate (mm/min):", self.feed_input)
-        cutting_hbox.addLayout(left_form)
-        # Right column
-        right_form = QFormLayout()
+        cutting_form.addRow("Feedrate", self.feed_input)
         self.wire_l_input = QLineEdit(str(config.DEFAULT_WIRE_LENGTH))
-        right_form.addRow("Wire Length (mm):", self.wire_l_input)
+        cutting_form.addRow("Wire length", self.wire_l_input)
         self.num_points_input = QLineEdit(str(config.DEFAULT_NUM_POINTS))
-        right_form.addRow("Number of Points:", self.num_points_input)
+        cutting_form.addRow("Points", self.num_points_input)
         self.kerf_input = QLineEdit(str(config.DEFAULT_KERF))
-        self.kerf_input.setToolTip("Width of material removed by cutting tool. Used to offset paths inward for accurate dimensions.")
+        self.kerf_input.setToolTip("Width of material removed by the hot wire.")
         self.kerf_units = QComboBox()
         self.kerf_units.addItems(["mm", "inches"])
         self.kerf_units.setCurrentText(config.DEFAULT_KERF_UNITS)
-        self.kerf_units.setToolTip("Units for kerf value")
-        kerf_layout = QHBoxLayout()
-        kerf_layout.addWidget(self.kerf_input)
+        kerf_row = QWidget()
+        kerf_layout = QHBoxLayout(kerf_row)
+        kerf_layout.setContentsMargins(0, 0, 0, 0)
+        kerf_layout.addWidget(self.kerf_input, stretch=1)
         kerf_layout.addWidget(self.kerf_units)
-        kerf_layout.addStretch()
-        right_form.addRow("Kerf Width:", kerf_layout)
-        self.kerf_enable = QCheckBox("Enable Kerf Compensation")
+        cutting_form.addRow("Kerf", kerf_row)
+        self.kerf_enable = QCheckBox("Enable kerf compensation")
         self.kerf_enable.setChecked(True)
         self.kerf_enable.stateChanged.connect(self.on_kerf_enable_changed)
-        right_form.addRow(self.kerf_enable)
+        cutting_form.addRow(self.kerf_enable)
         self.cut_mode_combo = QComboBox()
         self.cut_mode_combo.addItems([
             gcodegen.CUT_MODE_BOTH,
@@ -130,135 +186,100 @@ class MainWindow(QMainWindow):
             "Upper/Lower: separate hot-wire passes (recommended).\n"
             "Full (closed): legacy single closed-loop cut."
         )
-        right_form.addRow("Cut Mode:", self.cut_mode_combo)
-        cutting_hbox.addLayout(right_form)
-        cutting_layout.addWidget(cutting_group)
-        tab_widget.addTab(cutting_tab, "Cutting Parameters")
+        cutting_form.addRow("Cut mode", self.cut_mode_combo)
+        cutting_section.body_layout().addLayout(cutting_form)
+        panel_layout.addWidget(cutting_section)
 
-        # Wing Dimensions Tab
-        dimensions_tab = QWidget()
-        dimensions_layout = QVBoxLayout(dimensions_tab)
-        dimensions_group = QGroupBox("Wing Dimensions")
-        dimensions_form = QFormLayout(dimensions_group)
-        # Root and Tip Chord side by side
-        chord_layout = QHBoxLayout()
-        chord_layout.addWidget(QLabel("Root:"))
+        # --- Wing ---
+        wing_section = CollapsibleSection("Wing", expanded=True)
+        wing_form = self._compact_form()
         self.root_w_input = QLineEdit(str(config.DEFAULT_ROOT_CHORD))
-        chord_layout.addWidget(self.root_w_input)
-        chord_layout.addWidget(QLabel("Tip:"))
         self.tip_w_input = QLineEdit(str(config.DEFAULT_TIP_CHORD))
-        chord_layout.addWidget(self.tip_w_input)
-        chord_layout.addStretch()
-        dimensions_form.addRow("Chord (mm):", chord_layout)
-        # Root and Tip Thickness side by side
-        thickness_layout = QHBoxLayout()
-        thickness_layout.addWidget(QLabel("Root:"))
+        wing_form.addRow("Chord (mm)", self._pair_row("Root", self.root_w_input, "Tip", self.tip_w_input))
         self.root_h_input = QLineEdit(str(config.DEFAULT_ROOT_THICKNESS_CHANGE))
-        thickness_layout.addWidget(self.root_h_input)
-        thickness_layout.addWidget(QLabel("Tip:"))
         self.tip_h_input = QLineEdit(str(config.DEFAULT_TIP_THICKNESS_CHANGE))
-        thickness_layout.addWidget(self.tip_h_input)
-        thickness_layout.addStretch()
-        dimensions_form.addRow("Thickness Change (%):", thickness_layout)
+        wing_form.addRow("Thickness %", self._pair_row("Root", self.root_h_input, "Tip", self.tip_h_input))
         self.length_input = QLineEdit(str(config.DEFAULT_SPAN_LENGTH))
-        dimensions_form.addRow("Span Length (mm):", self.length_input)
+        wing_form.addRow("Span", self.length_input)
         self.washout_input = QLineEdit(str(config.DEFAULT_TIP_WASHOUT))
-        dimensions_form.addRow("Tip Washout Angle (degrees):", self.washout_input)
-        # Wing type selection
+        wing_form.addRow("Washout °", self.washout_input)
         self.wing_type_combo = QComboBox()
         self.wing_type_combo.addItems(["Right", "Left"])
         self.wing_type_combo.setCurrentText(config.DEFAULT_WING_TYPE)
-        dimensions_form.addRow("Wing Type:", self.wing_type_combo)
-        dimensions_layout.addWidget(dimensions_group)
+        wing_form.addRow("Wing side", self.wing_type_combo)
+        wing_section.body_layout().addLayout(wing_form)
+        panel_layout.addWidget(wing_section)
 
-        tab_widget.addTab(dimensions_tab, "Wing Dimensions")
-
-        # Foam Block Tab
-        foam_tab = QWidget()
-        foam_layout = QVBoxLayout(foam_tab)
-        foam_group = QGroupBox("Foam Block Dimensions")
-        foam_form = QFormLayout(foam_group)
+        # --- Foam block ---
+        foam_section = CollapsibleSection("Foam block", expanded=True)
+        foam_form = self._compact_form()
         self.foam_width_input = QLineEdit(str(config.DEFAULT_FOAM_WIDTH))
-        foam_form.addRow("Foam Block Width (mm):", self.foam_width_input)
+        foam_form.addRow("Width", self.foam_width_input)
         self.foam_height_input = QLineEdit(str(config.DEFAULT_FOAM_HEIGHT))
-        foam_form.addRow("Foam Block Height (mm):", self.foam_height_input)
+        foam_form.addRow("Height", self.foam_height_input)
         self.foam_depth_input = QLineEdit(str(config.DEFAULT_FOAM_DEPTH))
-        foam_form.addRow("Foam Block Depth (mm):", self.foam_depth_input)
+        foam_form.addRow("Depth", self.foam_depth_input)
         self.slider_separation_input = QLineEdit(str(config.DEFAULT_SLIDER_SEPARATION))
-        foam_form.addRow("Slider Separation (mm):", self.slider_separation_input)
+        foam_form.addRow("Slider sep.", self.slider_separation_input)
         self.root_offset_input = QLineEdit(str(config.DEFAULT_ROOT_OFFSET))
-        foam_form.addRow("Root Offset (mm):", self.root_offset_input)
-        foam_layout.addWidget(foam_group)
-        tab_widget.addTab(foam_tab, "Foam Block")
-        
-        # Reposition Offsets Tab
-        offsets_tab = QWidget()
-        offsets_layout = QVBoxLayout(offsets_tab)
-        # Repositioning Offsets
-        offsets_group = QGroupBox("Repositioning Offsets")
-        offsets_group_layout = QVBoxLayout(offsets_group)
-        # First row: Root Offsets (X/Y)
-        root_row = QHBoxLayout()
-        root_label = QLabel("Root Offsets (X/Y):")
-        root_row.addWidget(root_label)
+        foam_form.addRow("Root offset", self.root_offset_input)
+        foam_section.body_layout().addLayout(foam_form)
+        panel_layout.addWidget(foam_section)
+
+        # --- Offsets ---
+        offsets_section = CollapsibleSection("Offsets", expanded=False)
+        offsets_form = self._compact_form()
         self.offset_x_input = QLineEdit(str(config.DEFAULT_OFFSET_X))
-        root_row.addWidget(self.offset_x_input)
         self.offset_y_input = QLineEdit(str(config.DEFAULT_OFFSET_Y))
-        root_row.addWidget(self.offset_y_input)
-        root_row.addStretch()
-        offsets_group_layout.addLayout(root_row)
-        # Second row: Tip Offsets (Z/A)
-        tip_row = QHBoxLayout()
-        tip_label = QLabel("Tip Offsets (Z/A):")
-        tip_row.addWidget(tip_label)
+        offsets_form.addRow("Root X/Y", self._pair_row("X", self.offset_x_input, "Y", self.offset_y_input))
         self.offset_z_input = QLineEdit(str(config.DEFAULT_OFFSET_Z))
-        tip_row.addWidget(self.offset_z_input)
         self.offset_a_input = QLineEdit(str(config.DEFAULT_OFFSET_A))
-        tip_row.addWidget(self.offset_a_input)
-        tip_row.addStretch()
-        offsets_group_layout.addLayout(tip_row)
-        offsets_layout.addWidget(offsets_group)
-        
-        # Status Tab
-        status_tab = QWidget()
-        status_layout = QVBoxLayout(status_tab)
-        status_layout.addWidget(self.dat_label)
-        status_layout.addWidget(self.status_label)
-        scroll_area = QScrollArea()
-        scroll_area.setWidget(self.calc_view)
-        scroll_area.setWidgetResizable(True)
-        status_layout.addWidget(scroll_area)
-        tab_widget.addTab(status_tab, "Status")
+        offsets_form.addRow("Tip Z/A", self._pair_row("Z", self.offset_z_input, "A", self.offset_a_input))
+        offsets_section.body_layout().addLayout(offsets_form)
+        panel_layout.addWidget(offsets_section)
 
-        # Wing Features Tab (lightning holes, spar slots)
-        features_tab = QWidget()
-        features_layout = QVBoxLayout(features_tab)
-        holes_group = QGroupBox("Lightning Holes")
-        holes_layout = QVBoxLayout(holes_group)
-        holes_help = QLabel("One per line: span_mm, diameter_mm [, chord_% from LE]")
-        holes_help.setWordWrap(True)
-        holes_layout.addWidget(holes_help)
+        # --- Wing features ---
+        features_section = CollapsibleSection("Wing features", expanded=False)
+        holes_help = QLabel("Holes: span_mm, diameter [, chord%]")
+        holes_help.setObjectName("hint_label")
         self.lightning_holes_input = QTextEdit()
-        self.lightning_holes_input.setPlaceholderText("# Example:\n25, 10\n50, 15, 40\n75, 10")
-        self.lightning_holes_input.setMaximumHeight(100)
-        holes_layout.addWidget(self.lightning_holes_input)
-        features_layout.addWidget(holes_group)
-
-        spars_group = QGroupBox("Spar Slots")
-        spars_layout = QVBoxLayout(spars_group)
-        spars_help = QLabel("One per line: span_%, chord_% from LE [, slot_width_mm]")
-        spars_help.setWordWrap(True)
-        spars_layout.addWidget(spars_help)
+        self.lightning_holes_input.setPlaceholderText("25, 10\n50, 15, 40")
+        self.lightning_holes_input.setFixedHeight(52)
+        spars_help = QLabel("Spars: span%, chord% [, width]")
+        spars_help.setObjectName("hint_label")
         self.spars_input = QTextEdit()
-        self.spars_input.setPlaceholderText("# Example:\n25, 25\n50, 25, 10\n75, 30")
-        self.spars_input.setMaximumHeight(100)
-        spars_layout.addWidget(self.spars_input)
-        features_layout.addWidget(spars_group)
-        tab_widget.addTab(features_tab, "Wing Features")
-        
-        tab_widget.addTab(offsets_tab, "Reposition Offsets")
+        self.spars_input.setPlaceholderText("25, 25\n50, 25, 10")
+        self.spars_input.setFixedHeight(52)
+        features_section.body_layout().addWidget(holes_help)
+        features_section.body_layout().addWidget(self.lightning_holes_input)
+        features_section.body_layout().addWidget(spars_help)
+        features_section.body_layout().addWidget(self.spars_input)
+        panel_layout.addWidget(features_section)
 
-        self.tab_widget = tab_widget
+        # --- Calculations (collapsed) ---
+        calc_section = CollapsibleSection("Calculations", expanded=False)
+        calc_scroll = QScrollArea()
+        calc_scroll.setWidget(self.calc_view)
+        calc_scroll.setWidgetResizable(True)
+        calc_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        calc_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        calc_scroll.setFrameShape(QScrollArea.NoFrame)
+        calc_scroll.setMaximumHeight(160)
+        calc_section.body_layout().addWidget(calc_scroll)
+        panel_layout.addWidget(calc_section)
+
+        panel.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Minimum)
+        self.options_panel = panel
+        for combo in (self.airfoil_type, self.kerf_units, self.cut_mode_combo, self.wing_type_combo):
+            self._configure_combo_popup(combo)
+
+    def _configure_combo_popup(self, combo: QComboBox) -> None:
+        """Keep dropdown lists readable and above the scroll area."""
+        combo.setMaxVisibleItems(10)
+        view = combo.view()
+        if view is not None:
+            popup = view.window()
+            popup.setWindowFlags(Qt.Popup | Qt.FramelessWindowHint)
 
     def setup_connections(self):
         # Connect parameter inputs to auto-generate
@@ -298,32 +319,41 @@ class MainWindow(QMainWindow):
         self.gcode_view.textChanged.connect(self.update_airfoil_views)
 
     def setup_layout(self):
-        # Central area: prominent side-by-side airfoil plots
+        # Central area: root and tip profiles stacked vertically
         central = QWidget()
-        plots_layout = QHBoxLayout(central)
+        plots_layout = QVBoxLayout(central)
         plots_layout.setContentsMargins(4, 4, 4, 4)
+        plots_layout.setSpacing(4)
+
+        self.root_figure = Figure(figsize=(12, 2.2), dpi=100)
+        self.tip_figure = Figure(figsize=(12, 2.2), dpi=100)
+        self.root_canvas = plotter.ExpandingFigureCanvas(self.root_figure)
+        self.tip_canvas = plotter.ExpandingFigureCanvas(self.tip_figure)
 
         root_panel = QVBoxLayout()
-        root_panel.addWidget(QLabel("Root Airfoil"))
-        self.root_figure = Figure(figsize=(6, 5))
-        self.root_canvas = FigureCanvasQTAgg(self.root_figure)
-        root_panel.addWidget(self.root_canvas, stretch=1)
+        root_panel.setContentsMargins(0, 0, 0, 0)
+        root_panel.addWidget(self.root_canvas)
 
         tip_panel = QVBoxLayout()
-        tip_panel.addWidget(QLabel("Tip Airfoil"))
-        self.tip_figure = Figure(figsize=(6, 5))
-        self.tip_canvas = FigureCanvasQTAgg(self.tip_figure)
-        tip_panel.addWidget(self.tip_canvas, stretch=1)
+        tip_panel.setContentsMargins(0, 0, 0, 0)
+        tip_panel.addWidget(self.tip_canvas)
 
         plots_layout.addLayout(root_panel, stretch=1)
         plots_layout.addLayout(tip_panel, stretch=1)
         self.setCentralWidget(central)
 
-        # Right dock: all cutting / wing parameters
+        # Right dock: all cutting / wing parameters (scroll when sections expand)
+        self.params_scroll = QScrollArea()
+        self.params_scroll.setWidget(self.options_panel)
+        self.params_scroll.setWidgetResizable(True)
+        self.params_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.params_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.params_scroll.setFrameShape(QScrollArea.NoFrame)
         self.params_dock = QDockWidget("Cutting Options", self)
         self.params_dock.setObjectName("params_dock")
-        self.params_dock.setWidget(self.tab_widget)
-        self.params_dock.setMinimumWidth(340)
+        self.params_dock.setWidget(self.params_scroll)
+        self.params_dock.setMinimumWidth(260)
+        self.params_dock.setMaximumWidth(300)
         self.addDockWidget(Qt.RightDockWidgetArea, self.params_dock)
 
         # Bottom dock: G-code + simulation (hidden until simulation runs)
@@ -360,7 +390,13 @@ class MainWindow(QMainWindow):
         self.foam_height = config.DEFAULT_FOAM_HEIGHT
         self.foam_depth = config.DEFAULT_FOAM_DEPTH
 
-        self.plotter = plotter.AirfoilPlotter(self.root_figure, self.root_canvas, self.tip_figure, self.tip_canvas, self.foam_width, self.foam_height, self.foam_depth, config.DEFAULT_SLIDER_SEPARATION, config.DEFAULT_ROOT_OFFSET)
+        self.plotter = plotter.AirfoilPlotter(
+            self.root_figure, self.root_canvas, self.tip_figure, self.tip_canvas,
+            self.foam_width, self.foam_height, self.foam_depth,
+            config.DEFAULT_SLIDER_SEPARATION, config.DEFAULT_ROOT_OFFSET, parent=self,
+        )
+        self.root_canvas._plotter = self.plotter
+        self.tip_canvas._plotter = self.plotter
 
     def initialize_app(self):
         self.on_airfoil_type_changed("File-based")
@@ -407,10 +443,15 @@ class MainWindow(QMainWindow):
         visualize_btn.triggered.connect(self.on_visualize)
         toolbar.addAction(visualize_btn)
 
-        # Visualize G-code
+        # Static 2D cutting path (no animation)
+        self.show_path_action.setIcon(self.style().standardIcon(QStyle.SP_FileDialogListView))
+        self.show_path_action.setToolTip('Show cutting path (2D, no animation)')
+        toolbar.addAction(self.show_path_action)
+
+        # 3D G-code visualization
         visualize_gcode_btn = QAction(self)
         visualize_gcode_btn.setIcon(self.create_gcode_icon())
-        visualize_gcode_btn.setToolTip('Visualize G-code')
+        visualize_gcode_btn.setToolTip('3D G-code path (static)')
         visualize_gcode_btn.triggered.connect(self.on_visualize_gcode)
         toolbar.addAction(visualize_gcode_btn)
 
@@ -457,6 +498,11 @@ class MainWindow(QMainWindow):
         self.show_params_action.setChecked(True)
         self.show_params_action.triggered.connect(self.toggle_params_panel)
         view_menu.addAction(self.show_params_action)
+        self.show_path_action = QAction('Show Cutting Path', self)
+        self.show_path_action.setCheckable(True)
+        self.show_path_action.setChecked(False)
+        self.show_path_action.triggered.connect(self.on_toggle_cutting_path)
+        view_menu.addAction(self.show_path_action)
 
         # Actions menu
         actions_menu = menubar.addMenu('Actions')
@@ -464,7 +510,8 @@ class MainWindow(QMainWindow):
         visualize_3d_action.setIcon(self.create_3d_icon())
         visualize_3d_action.triggered.connect(self.on_visualize)
         actions_menu.addAction(visualize_3d_action)
-        visualize_gcode_action = QAction('Visualize G-code', self)
+        actions_menu.addAction(self.show_path_action)
+        visualize_gcode_action = QAction('3D G-code Path', self)
         visualize_gcode_action.setIcon(self.create_gcode_icon())
         visualize_gcode_action.triggered.connect(self.on_visualize_gcode)
         actions_menu.addAction(visualize_gcode_action)
@@ -500,21 +547,50 @@ class MainWindow(QMainWindow):
     def toggle_params_panel(self, checked: bool):
         self.params_dock.setVisible(checked)
 
+    def on_toggle_cutting_path(self, checked: bool):
+        """Toggle static 2D toolpath overlay on the main airfoil plots."""
+        self._refresh_main_plots()
+        msg = "Cutting path shown (red=cut, blue=rapid)" if checked else "Target profile shown"
+        self.statusBar().showMessage(msg)
+
+    def _refresh_main_plots(self):
+        """Redraw main plots: animated sim, static path, or target profile."""
+        if self.simulation_manager.state == 'running':
+            return
+        if getattr(self, 'show_path_action', None) and self.show_path_action.isChecked():
+            g = (self._generated_gcode or "").strip()
+            if g:
+                try:
+                    points = gcodegen.parse_gcode_path(g)
+                    self.update_airfoil_views_with_points(
+                        points, self.desired_root_points, self.desired_tip_points,
+                    )
+                    return
+                except Exception:
+                    pass
+            self.show_path_action.setChecked(False)
+        if self.desired_root_points and self.desired_tip_points:
+            self.plotter.plot_desired_airfoil_profiles(
+                self.desired_root_points, self.desired_tip_points,
+                getattr(self, 'offset_x', 0), getattr(self, 'offset_y', 0),
+                getattr(self, 'offset_z', 0), getattr(self, 'offset_a', 0),
+            )
+
     def on_kerf_enable_changed(self, state):
         self.kerf_input.setEnabled(state == 2)  # 2 is checked
         self.kerf_units.setEnabled(state == 2)
         self.debounce_on_airfoil()
 
     def on_airfoil_type_changed(self, text):
-        self.status_label.setText(f"Switched to {text} airfoil type")
+        self.statusBar().showMessage(f"Switched to {text} airfoil type")
 
         if text == "NACA":
             self.dat_label.setText("")
-            self.naca_label.show()
-            self.naca_input.show()
-            self.file_label.hide()
+            self.naca_row.show()
             self.file_input.hide()
-            self.naca_input.textChanged.connect(self.debounce_on_airfoil)
+            if not getattr(self, "_naca_connected", False):
+                self.naca_input.textChanged.connect(self.debounce_on_airfoil)
+                self._naca_connected = True
             if hasattr(self, 'browse_action'):
                 self.file_input.removeAction(self.browse_action)
             self.selected_dat = None
@@ -522,12 +598,9 @@ class MainWindow(QMainWindow):
         elif text == "File-based":
             self.selected_dat = self.selected_dat or config.DEFAULT_DAT_FILE
             self.dat_label.setText(f"Using: {Path(self.selected_dat).name}")
-            self.naca_label.hide()
-            self.naca_input.hide()
-            self.file_label.show()
+            self.naca_row.hide()
             self.file_input.show()
             self.file_input.setText(self.selected_dat)
-            # Add browse action
             if not hasattr(self, 'browse_action'):
                 self.browse_action = QAction(self)
                 self.browse_action.setIcon(self.style().standardIcon(QStyle.SP_DirOpenIcon))
@@ -846,12 +919,8 @@ class MainWindow(QMainWindow):
 
         self.status_label.setText("G-code generated successfully")
         self.statusBar().showMessage("G-code generated successfully")
-        # Update airfoil views from generated G-code
-        try:
-            points = gcodegen.parse_gcode_path(g)
-            self.update_airfoil_views_with_points(points, desired_root_points, desired_tip_points)
-        except Exception:
-            self.update_airfoil_views_with_desired(desired_root_points, desired_tip_points)
+        if self.simulation_manager.state != 'running':
+            self._refresh_main_plots()
         # Auto-save settings
         self.save_settings()
         # Auto-save current project if exists
@@ -1322,6 +1391,7 @@ class MainWindow(QMainWindow):
         self.simulate_action.setToolTip("Simulate Cutting")
         self.simulate_action.setIcon(self.style().standardIcon(QStyle.SP_MediaPlay))
         self.status_label.setText("Simulation completed")
+        self._refresh_main_plots()
 
     def on_generate_shape(self, shape_type):
         """Handle shape generation from menu with improved popup dialogs."""
@@ -1437,6 +1507,29 @@ def main():
 
     # Professional styling
     qss = """
+    QWidget#options_panel {
+        background-color: #ececec;
+    }
+    QWidget#section_header {
+        background-color: #d8d8d8;
+        border-top: 1px solid #b8b8b8;
+    }
+    QLabel#section_title {
+        font-weight: bold;
+        color: #2a2a2a;
+    }
+    QToolButton#section_toggle {
+        border: none;
+        background: transparent;
+    }
+    QLabel#hint_label {
+        color: #555;
+        font-size: 11px;
+    }
+    QLabel#calc_label {
+        font-size: 11px;
+        color: #333;
+    }
     QGroupBox {
         font-size: 12px;
         font-weight: bold;
@@ -1452,9 +1545,11 @@ def main():
         color: #333;
     }
     QLineEdit {
-        padding: 2px;
-        border: 1px solid #c0c0c0;
-        border-radius: 3px;
+        padding: 2px 4px;
+        border: 1px solid #b0b0b0;
+        border-radius: 2px;
+        background: white;
+        min-height: 20px;
     }
     QPushButton {
         padding: 5px 10px;
@@ -1473,9 +1568,44 @@ def main():
         border-radius: 3px;
     }
     QComboBox {
-        border: 1px solid #c0c0c0;
-        border-radius: 3px;
-        padding: 2px;
+        border: 1px solid #b0b0b0;
+        border-radius: 2px;
+        padding: 2px 4px;
+        background: white;
+        color: #2a2a2a;
+        min-height: 20px;
+    }
+    QComboBox:hover {
+        border: 1px solid #7eb8e8;
+    }
+    QComboBox QAbstractItemView {
+        background-color: #ffffff;
+        color: #2a2a2a;
+        border: 1px solid #a0a0a0;
+        selection-background-color: #2d7dd2;
+        selection-color: #ffffff;
+        outline: 0;
+    }
+    QComboBox QAbstractItemView::item {
+        min-height: 22px;
+        padding: 2px 8px;
+        color: #2a2a2a;
+        background-color: #ffffff;
+    }
+    QComboBox QAbstractItemView::item:hover {
+        background-color: #cce4f7;
+        color: #1a1a1a;
+    }
+    QComboBox QAbstractItemView::item:selected {
+        background-color: #2d7dd2;
+        color: #ffffff;
+    }
+    QDockWidget#params_dock {
+        font-size: 12px;
+    }
+    QDockWidget#params_dock::title {
+        padding: 4px;
+        background: #d0d0d0;
     }
     """
     app.setStyleSheet(qss)

@@ -39,14 +39,24 @@ class TestAirfoilPlotter(unittest.TestCase):
         ]
         mock_ax_root = Mock()
         mock_ax_tip = Mock()
-        self.mock_root_figure.add_subplot.return_value = mock_ax_root
-        self.mock_tip_figure.add_subplot.return_value = mock_ax_tip
+        mock_ax_root.get_xlim.return_value = (0, 200)
+        mock_ax_root.get_ylim.return_value = (0, 100)
+        mock_ax_root.figure = self.mock_root_figure
+        mock_ax_tip.get_xlim.return_value = (0, 150)
+        mock_ax_tip.get_ylim.return_value = (0, 80)
+        mock_ax_tip.figure = self.mock_tip_figure
+        self.mock_root_figure.get_size_inches.return_value = (10.0, 2.0)
+        self.mock_tip_figure.get_size_inches.return_value = (10.0, 2.0)
+        self.mock_root_figure.legends = []
+        self.mock_tip_figure.legends = []
+        self.mock_root_figure.add_axes.return_value = mock_ax_root
+        self.mock_tip_figure.add_axes.return_value = mock_ax_tip
         mock_rect.return_value = Mock()
 
         self.plotter.update_2d_airfoil_plots(points)
 
-        self.mock_root_figure.clear.assert_called_once()
-        self.mock_tip_figure.clear.assert_called_once()
+        self.mock_root_figure.clear.assert_called()
+        self.mock_tip_figure.clear.assert_called()
         self.mock_root_canvas.draw.assert_called_once()
         self.mock_tip_canvas.draw.assert_called_once()
         mock_ax_root.set_xlim.assert_called()
@@ -64,11 +74,24 @@ class TestAirfoilPlotter(unittest.TestCase):
         full_tip_xlim = (0, 150)
         full_tip_ylim = (0, 80)
 
+        mock_ax_root = Mock()
+        mock_ax_tip = Mock()
+        mock_ax_root.get_xlim.return_value = (0, 200)
+        mock_ax_root.get_ylim.return_value = (0, 100)
+        mock_ax_root.figure = self.mock_root_figure
+        mock_ax_tip.get_xlim.return_value = (0, 150)
+        mock_ax_tip.get_ylim.return_value = (0, 80)
+        mock_ax_tip.figure = self.mock_tip_figure
+        self.mock_root_figure.get_size_inches.return_value = (10.0, 2.0)
+        self.mock_tip_figure.get_size_inches.return_value = (10.0, 2.0)
+        self.mock_root_figure.legends = []
+        self.mock_tip_figure.legends = []
+        self.mock_root_figure.add_axes.return_value = mock_ax_root
+        self.mock_tip_figure.add_axes.return_value = mock_ax_tip
+
         self.plotter.update_2d_airfoil_plots(points, desired_root_points, desired_tip_points, full_root_xlim, full_root_ylim, full_tip_xlim, full_tip_ylim)
 
         # Check that fixed limits are used
-        mock_ax_root = self.mock_root_figure.add_subplot.return_value
-        mock_ax_tip = self.mock_tip_figure.add_subplot.return_value
         mock_ax_root.set_xlim.assert_called_with(full_root_xlim[0] - 20.0, full_root_xlim[1] + 20.0)  # with padding
         mock_ax_root.set_ylim.assert_called_with(full_root_ylim[0] - 10.0, full_root_ylim[1] + 10.0)
 
