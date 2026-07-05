@@ -1,5 +1,6 @@
 import unittest
 import foammaker.gcodegen as gcodegen
+from foammaker import config
 
 
 class TestGCodeGen(unittest.TestCase):
@@ -107,6 +108,35 @@ class TestGCodeGen(unittest.TestCase):
         self.assertEqual(len(holes), 2)
         self.assertEqual(holes[1]["chord_percentage"], 40.0)
         self.assertEqual(spars[0]["slot_width"], 10.0)
+
+    def test_rapid_moves_outside_foam_block(self):
+        foam_height = 40.0
+        g = gcodegen.tapered_airfoil(
+            200, 20, 150, 15, 100, foam_height,
+            naca_code="0012", cut_mode=gcodegen.CUT_MODE_BOTH,
+            slider_separation=0, root_offset=0,
+        )
+        safe_y = foam_height + config.RAPID_CLEARANCE
+        moves = gcodegen.parse_gcode_moves(g)
+        g0_moves = [m for m in moves if m["type"] == "G0"]
+        self.assertTrue(g0_moves, "Expected rapid moves in G-code")
+        for move in g0_moves:
+            if move["y"] > 0 or move["z"] > 0:
+                self.assertGreaterEqual(move["y"], safe_y - 0.01)
+                self.assertGreaterEqual(move["z"], safe_y - 0.01)
+
+    def test_no_horizontal_core_exit(self):
+        g = gcodegen.tapered_airfoil(
+            200, 20, 150, 15, 100, 40,
+            naca_code="0012", cut_mode=gcodegen.CUT_MODE_UPPER,
+            slider_separation=0, root_offset=0,
+        )
+        moves = gcodegen.parse_gcode_moves(g)
+        for prev, curr in zip(moves, moves[1:]):
+            if prev["type"] == "G1" and curr["type"] == "G1":
+                dx = curr["x"] - prev["x"]
+                if dx < -1.0 and abs(curr["y"] - prev["y"]) < 0.5:
+                    self.fail("Found horizontal G1 move back through the core")
 
     def test_wing_gcode_with_features(self):
         holes = [{"span_position": 50.0, "diameter": 10.0}]

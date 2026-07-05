@@ -60,6 +60,7 @@ POLYLINE_CUT_DEPTH = 5.0
 # Simulation Parameters
 RAPID_FEEDRATE = 2000.0
 SIM_SCALE = 10.0
+RAPID_CLEARANCE = 10.0  # mm above foam block for rapid moves
 
 # Window Dimensions
 WINDOW_MIN_WIDTH = 1200

@@ -10,7 +10,7 @@ from matplotlib.figure import Figure
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from PySide6 import QtWidgets, QtCore, QtGui
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
-                                   QHBoxLayout, QPushButton, QLabel, QLineEdit, QTextEdit, QFileDialog, QSplitter, QGroupBox, QFormLayout, QStyle, QTabWidget, QInputDialog, QScrollArea, QMessageBox, QCheckBox)
+                                   QHBoxLayout, QPushButton, QLabel, QLineEdit, QTextEdit, QFileDialog, QSplitter, QGroupBox, QFormLayout, QStyle, QTabWidget, QInputDialog, QScrollArea, QMessageBox, QCheckBox, QDockWidget)
 from PySide6.QtGui import QAction
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QIcon, QPainter, QPixmap, QFont
@@ -27,13 +27,10 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("Foam Cutter - Professional CNC Wing Generator")
         self.setMinimumSize(config.WINDOW_MIN_WIDTH, config.WINDOW_MIN_HEIGHT)
-        central = QWidget()
-        self.setCentralWidget(central)
-        self.v = QVBoxLayout(central)
-
         self.current_project_path = None
         self.desired_root_points = None
         self.desired_tip_points = None
+        self._generated_gcode = ""
 
         self.create_menu_bar()
         self.create_toolbar()
@@ -261,9 +258,7 @@ class MainWindow(QMainWindow):
         
         tab_widget.addTab(offsets_tab, "Reposition Offsets")
 
-        # Place tabs in the layout
         self.tab_widget = tab_widget
-        self.v.addWidget(tab_widget)
 
     def setup_connections(self):
         # Connect parameter inputs to auto-generate
@@ -303,32 +298,45 @@ class MainWindow(QMainWindow):
         self.gcode_view.textChanged.connect(self.update_airfoil_views)
 
     def setup_layout(self):
-        # Create splitter for left (editor) and right (ISO view)
-        splitter = QSplitter(Qt.Horizontal)
+        # Central area: prominent side-by-side airfoil plots
+        central = QWidget()
+        plots_layout = QHBoxLayout(central)
+        plots_layout.setContentsMargins(4, 4, 4, 4)
+
+        root_panel = QVBoxLayout()
+        root_panel.addWidget(QLabel("Root Airfoil"))
+        self.root_figure = Figure(figsize=(6, 5))
+        self.root_canvas = FigureCanvasQTAgg(self.root_figure)
+        root_panel.addWidget(self.root_canvas, stretch=1)
+
+        tip_panel = QVBoxLayout()
+        tip_panel.addWidget(QLabel("Tip Airfoil"))
+        self.tip_figure = Figure(figsize=(6, 5))
+        self.tip_canvas = FigureCanvasQTAgg(self.tip_figure)
+        tip_panel.addWidget(self.tip_canvas, stretch=1)
+
+        plots_layout.addLayout(root_panel, stretch=1)
+        plots_layout.addLayout(tip_panel, stretch=1)
+        self.setCentralWidget(central)
+
+        # Right dock: all cutting / wing parameters
+        self.params_dock = QDockWidget("Cutting Options", self)
+        self.params_dock.setObjectName("params_dock")
+        self.params_dock.setWidget(self.tab_widget)
+        self.params_dock.setMinimumWidth(340)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.params_dock)
+
+        # Bottom dock: G-code + simulation (hidden until simulation runs)
         self.left_widget = QTabWidget()
         self.left_widget.addTab(self.gcode_view, "G-code")
         self.left_widget.addTab(self.simulation_view, "Simulation")
-        splitter.addWidget(self.left_widget)
+        self.gcode_dock = QDockWidget("G-code / Simulation", self)
+        self.gcode_dock.setObjectName("gcode_dock")
+        self.gcode_dock.setWidget(self.left_widget)
+        self.addDockWidget(Qt.BottomDockWidgetArea, self.gcode_dock)
+        self.gcode_dock.hide()
 
-        right_widget = QWidget()
-        right_layout = QVBoxLayout(right_widget)
-        # Root airfoil plot
-        self.root_figure = Figure()
-        self.root_canvas = FigureCanvasQTAgg(self.root_figure)
-        right_layout.addWidget(self.root_canvas)
-        # Tip airfoil plot
-        self.tip_figure = Figure()
-        self.tip_canvas = FigureCanvasQTAgg(self.tip_figure)
-        right_layout.addWidget(self.tip_canvas)
-        splitter.addWidget(right_widget)
-       
-        splitter.setSizes([300, 700])  # G-code left 30%, images right 60%
-
-        self.v.addWidget(splitter)
-
-        # Set stretch factors to allocate more space to bottom splitter
-        self.v.setStretchFactor(self.tab_widget, 0)
-        self.v.setStretchFactor(splitter, 1)
+        self.statusBar().showMessage("Ready")
 
         self.debounce_timer = QTimer()
         self.debounce_timer.setSingleShot(True)
@@ -438,6 +446,18 @@ class MainWindow(QMainWindow):
         open_action.triggered.connect(self.load_project)
         file_menu.addAction(open_action)
 
+        view_menu = menubar.addMenu('View')
+        self.show_gcode_action = QAction('Show G-code Panel', self)
+        self.show_gcode_action.setCheckable(True)
+        self.show_gcode_action.setChecked(False)
+        self.show_gcode_action.triggered.connect(self.toggle_gcode_panel)
+        view_menu.addAction(self.show_gcode_action)
+        self.show_params_action = QAction('Show Cutting Options', self)
+        self.show_params_action.setCheckable(True)
+        self.show_params_action.setChecked(True)
+        self.show_params_action.triggered.connect(self.toggle_params_panel)
+        view_menu.addAction(self.show_params_action)
+
         # Actions menu
         actions_menu = menubar.addMenu('Actions')
         visualize_3d_action = QAction('3D Visualize', self)
@@ -471,6 +491,14 @@ class MainWindow(QMainWindow):
 
     def debounce_on_airfoil(self):
         self.debounce_timer.start(500)
+
+    def toggle_gcode_panel(self, checked: bool):
+        self.gcode_dock.setVisible(checked)
+        if checked and self._generated_gcode:
+            self.gcode_view.setPlainText(self._generated_gcode)
+
+    def toggle_params_panel(self, checked: bool):
+        self.params_dock.setVisible(checked)
 
     def on_kerf_enable_changed(self, state):
         self.kerf_input.setEnabled(state == 2)  # 2 is checked
@@ -729,9 +757,6 @@ class MainWindow(QMainWindow):
         self.offset_y = offset_y
         self.offset_z = offset_z
         self.offset_a = offset_a
-        # Clear previous G-code
-        self.gcode_view.clear()
-
         airfoil_type = self.airfoil_type.currentText()
         naca_code = None
         dat_path = None
@@ -756,13 +781,9 @@ class MainWindow(QMainWindow):
             feed, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, kerf, airfoil_type, naca_code, dat_path, slider_separation, root_offset, upper, lower, is_naca, washout, wing_type, cut_mode, lightning_holes, spars
         )
 
-        # Adjust G-code to avoid rapid moves through the foam block
-        g = gcodegen.adjust_gcode_for_block_safety(g, foam_width, foam_height, foam_depth, feed)
-
-        # Temporarily disconnect to avoid triggering update_airfoil_views on setPlainText
-        self.gcode_view.textChanged.disconnect(self.update_airfoil_views)
-        self.gcode_view.setPlainText(g)
-        self.gcode_view.textChanged.connect(self.update_airfoil_views)
+        self._generated_gcode = g
+        if self.gcode_dock.isVisible():
+            self.gcode_view.setPlainText(g)
         # Store foam dimensions for 2D plots
         self.foam_width = foam_width
         self.foam_height = foam_height
@@ -824,8 +845,13 @@ class MainWindow(QMainWindow):
         self.desired_tip_points = desired_tip_points
 
         self.status_label.setText("G-code generated successfully")
-        # Update airfoil views
-        self.update_airfoil_views_with_desired(desired_root_points, desired_tip_points)
+        self.statusBar().showMessage("G-code generated successfully")
+        # Update airfoil views from generated G-code
+        try:
+            points = gcodegen.parse_gcode_path(g)
+            self.update_airfoil_views_with_points(points, desired_root_points, desired_tip_points)
+        except Exception:
+            self.update_airfoil_views_with_desired(desired_root_points, desired_tip_points)
         # Auto-save settings
         self.save_settings()
         # Auto-save current project if exists
@@ -834,7 +860,7 @@ class MainWindow(QMainWindow):
 
 
     def on_save(self):
-        text = self.gcode_view.toPlainText()
+        text = self._generated_gcode or self.gcode_view.toPlainText()
         if not text:
             return
         p, _ = QFileDialog.getSaveFileName(self, "Save NC", str(Path.cwd() / "output.nc"), "NC files (*.nc);;Text files (*.txt)")
@@ -898,7 +924,7 @@ class MainWindow(QMainWindow):
         try:
             feed, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, kerf, slider_separation, root_offset, washout, wing_type, *_ = self._params()
             # Use the G-code from the text edit widget
-            g = self.gcode_view.toPlainText().strip()
+            g = (self._generated_gcode or self.gcode_view.toPlainText()).strip()
             if not g:
                 QMessageBox.warning(self, "Visualization Error", "No G-code to visualize")
                 return
@@ -978,10 +1004,14 @@ class MainWindow(QMainWindow):
         # Start simulation
         try:
             feed, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, kerf, slider_separation, root_offset, washout, wing_type, *_ = self._params()
-            gcode_text = self.gcode_view.toPlainText().strip()
+            gcode_text = (self._generated_gcode or self.gcode_view.toPlainText()).strip()
             if not gcode_text:
                 QMessageBox.warning(self, "Simulation Error", "No G-code to simulate")
                 return
+
+            self.gcode_dock.show()
+            self.show_gcode_action.setChecked(True)
+            self.gcode_view.setPlainText(gcode_text)
 
             # Clear simulation view
             self.simulation_view.clear()
@@ -1374,8 +1404,9 @@ class MainWindow(QMainWindow):
         """Generate G-code for straight line of given length."""
         from . import gcodegen
         gcode = gcodegen.line(length, feedrate=feedrate, kerf=kerf)
-        gcode = gcodegen.adjust_gcode_for_block_safety(gcode, self.foam_width, self.foam_height, self.foam_depth, feedrate)
-        self.gcode_view.setPlainText(gcode)
+        self._generated_gcode = gcode
+        if self.gcode_dock.isVisible():
+            self.gcode_view.setPlainText(gcode)
         self.status_label.setText(f"Line G-code generated (length: {length}mm, feed: {feedrate}mm/min, kerf: {kerf}mm)")
         self.update_airfoil_views()
 
@@ -1383,8 +1414,9 @@ class MainWindow(QMainWindow):
         """Generate G-code for circle of given diameter."""
         from . import gcodegen
         gcode = gcodegen.circle(diameter, feedrate=feedrate, kerf=kerf)
-        gcode = gcodegen.adjust_gcode_for_block_safety(gcode, self.foam_width, self.foam_height, self.foam_depth, feedrate)
-        self.gcode_view.setPlainText(gcode)
+        self._generated_gcode = gcode
+        if self.gcode_dock.isVisible():
+            self.gcode_view.setPlainText(gcode)
         self.status_label.setText(f"Circle G-code generated (diameter: {diameter}mm, feed: {feedrate}mm/min, kerf: {kerf}mm)")
         self.update_airfoil_views()
 
@@ -1392,8 +1424,9 @@ class MainWindow(QMainWindow):
         """Generate G-code for rectangle of given dimensions."""
         from . import gcodegen
         gcode = gcodegen.rectangle(width, height, feedrate=feedrate, kerf=kerf)
-        gcode = gcodegen.adjust_gcode_for_block_safety(gcode, self.foam_width, self.foam_height, self.foam_depth, feedrate)
-        self.gcode_view.setPlainText(gcode)
+        self._generated_gcode = gcode
+        if self.gcode_dock.isVisible():
+            self.gcode_view.setPlainText(gcode)
         self.status_label.setText(f"Rectangle G-code generated ({width}x{height}mm, feed: {feedrate}mm/min, kerf: {kerf}mm)")
         self.update_airfoil_views()
 
