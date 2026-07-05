@@ -42,7 +42,7 @@ class AirfoilPlotter:
 
     def _show_figure_dialog(self, fig: Figure, title: str):
         """Show a matplotlib figure in an in-app Qt window (avoids macOS Preview PNG popups)."""
-        from matplotlib.backends.backend_qt5agg import FigureCanvasQTAgg, NavigationToolbar2QT
+        from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT
         from PySide6.QtWidgets import QDialog, QVBoxLayout
         from PySide6.QtCore import Qt
 
