@@ -83,7 +83,7 @@ class CollapsibleSection(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Foam Cutter - Professional CNC Wing Generator")
+        self.setWindowTitle("FoamCutter - Professional CNC Wing Generator")
         self.setMinimumSize(config.WINDOW_MIN_WIDTH, config.WINDOW_MIN_HEIGHT)
         self.current_project_path = None
         self.desired_root_points = None
