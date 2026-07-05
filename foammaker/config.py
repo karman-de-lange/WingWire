@@ -24,7 +24,7 @@ DEFAULT_SLIDER_SEPARATION = 900.0
 DEFAULT_ROOT_OFFSET = 150.0
 DEFAULT_TIP_WASHOUT = 0.0
 DEFAULT_WING_TYPE = "Right"
-DEFAULT_CUT_MODE = "Both (Upper then Lower)"
+DEFAULT_CUT_MODE = "Full (closed)"
 DEFAULT_SPAR_SLOT_WIDTH = 10.0
 
 # Fallback Values for Parameter Parsing
@@ -48,7 +48,7 @@ FALLBACK_SLIDER_SEPARATION = 900.0
 FALLBACK_ROOT_OFFSET = 150.0
 FALLBACK_TIP_WASHOUT = 0.0
 FALLBACK_WING_TYPE = "Right"
-FALLBACK_CUT_MODE = "Both (Upper then Lower)"
+FALLBACK_CUT_MODE = "Full (closed)"
 
 # G-code Generation Defaults
 HEADER_FEEDRATE = 1000.0
@@ -57,10 +57,11 @@ TAPERED_WIRE_LENGTH = 60.0
 POLYLINE_FEEDRATE = 200.0
 POLYLINE_CUT_DEPTH = 5.0
 
-# Simulation Parameters
+# G-code travel
 RAPID_FEEDRATE = 2000.0
 SIM_SCALE = 10.0
-RAPID_CLEARANCE = 10.0  # mm above foam block for rapid moves
+RAPID_CLEARANCE = 15.0  # mm above foam block for return rapids
+WIRE_WARMUP_SECONDS = 10  # dwell after M3 before cutting
 
 # Window Dimensions
 WINDOW_MIN_WIDTH = 1000

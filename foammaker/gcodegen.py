@@ -9,7 +9,6 @@ Point = Tuple[float, float]
 
 CUT_MODE_UPPER = "Upper Only"
 CUT_MODE_LOWER = "Lower Only"
-CUT_MODE_BOTH = "Both (Upper then Lower)"
 CUT_MODE_FULL = "Full (closed)"
 
 
@@ -366,12 +365,100 @@ def _apply_washout(tip_points, tip_chord, washout):
     ]
 
 
+def validate_slider_geometry(slider_separation: float, root_offset: float, foam_depth: float) -> None:
+    """Raise ValueError when foam cannot fit between the carriages along the slider."""
+    D, O, L = slider_separation, root_offset, foam_depth
+    if D <= 0:
+        raise ValueError(f"Slider separation must be positive (got {D}mm).")
+    if O < 0:
+        raise ValueError(f"Root offset must be zero or positive (got {O}mm).")
+    if O >= D:
+        raise ValueError(
+            f"Root offset ({O}mm) must be less than slider separation ({D}mm). "
+            "Root offset is the distance from the root carriage to the root foam face."
+        )
+    if L <= 0:
+        raise ValueError(f"Foam depth must be positive (got {L}mm).")
+    if L > D - O:
+        raise ValueError(
+            f"Foam depth ({L}mm) plus root offset ({O}mm) exceeds slider separation ({D}mm). "
+            f"Maximum foam depth for this setup is {D - O:.1f}mm."
+        )
+
+
+def _slider_face_fractions(slider_separation: float, root_offset: float, foam_depth: float) -> Tuple[float, float]:
+    """Return rail fractions (o, t) where root/tip foam faces sit along slider separation D."""
+    if slider_separation <= 0:
+        return 0.0, 1.0
+    o = root_offset / slider_separation
+    t = (root_offset + foam_depth) / slider_separation
+    return o, t
+
+
+def _resolve_carriage_templates(
+    xy_carriage: List[Point],
+    az_carriage: List[Point],
+    *,
+    wing_type: str,
+) -> Tuple[List[Point], List[Point]]:
+    """Map G-code (X,Y)/(A,Z) carriage paths back to root/tip template order."""
+    if wing_type == "Left":
+        return az_carriage, xy_carriage
+    return xy_carriage, az_carriage
+
+
+def _foam_face_wire_profiles(
+    xy_carriage: List[Point],
+    az_carriage: List[Point],
+    *,
+    slider_separation: float,
+    root_offset: float,
+    foam_depth: float,
+    wing_type: str = "Right",
+) -> Tuple[List[Point], List[Point]]:
+    """True hot-wire cut contour at each foam face.
+
+    The G-code carriages ride at the rail ends, but the foam faces sit at
+    root_offset (o) and root_offset+foam_depth (t) along the slider span D.
+    Each face profile is the corresponding point along the straight wire:
+        P(face) = (1 - f) * P_root_template + f * P_tip_template
+    """
+    if not xy_carriage or not az_carriage or len(xy_carriage) != len(az_carriage):
+        return xy_carriage, az_carriage
+    o, t = _slider_face_fractions(slider_separation, root_offset, foam_depth)
+    root_template, tip_template = _resolve_carriage_templates(
+        xy_carriage, az_carriage, wing_type=wing_type,
+    )
+    root_face, tip_face = [], []
+    for (xr, yr), (xt, yt) in zip(root_template, tip_template):
+        root_face.append(((1.0 - o) * xr + o * xt, (1.0 - o) * yr + o * yt))
+        tip_face.append(((1.0 - t) * xr + t * xt, (1.0 - t) * yr + t * yt))
+    return root_face, tip_face
+
+
 def _apply_slider_scaling(root_points, tip_points, slider_separation, root_offset, foam_depth):
+    """Solve carriage overshoot/undershoot so the wire cuts the desired foam-face shapes.
+
+    The wire is straight between the root and tip carriages (slider span D).
+    Foam root face sits O mm from the root carriage; foam tip face sits O+L mm.
+
+        P_wire(f) = (1 - f) * P_root_carriage + f * P_tip_carriage
+
+    Desired finished shapes on the foam faces (same point index on root/tip templates):
+
+        P_root_face = (1 - o) * P_root_carriage + o * P_tip_carriage
+        P_tip_face  = (1 - t) * P_root_carriage + t * P_tip_carriage
+
+    with o = O/D and t = (O+L)/D.  Invert the 2x2 system per coordinate (chord and
+    thickness are independent).  det = t - o = L/D.
+
+    Root carriage must move BIGGER than the root-face profile (cone opens toward root).
+    Tip carriage must move SMALLER than the tip-face profile (cone narrows toward tip).
+    """
     if not (slider_separation > 0 and root_offset >= 0 and not (root_offset == 0 and foam_depth == slider_separation)):
         return root_points, tip_points
     D, O, L = slider_separation, root_offset, foam_depth
-    if L > D - O:
-        raise ValueError(f"Invalid geometry: foam depth {L}mm exceeds available space (D={D}mm - O={O}mm = {D-O}mm)")
+    validate_slider_geometry(D, O, L)
     o, l = O / D, L / D
     t = o + l
     alpha, beta, gamma, delta = 1 - o, o, 1 - t, t
@@ -385,37 +472,126 @@ def _apply_slider_scaling(root_points, tip_points, slider_separation, root_offse
     return scaled_root, scaled_tip
 
 
+def _profile_bbox(points: List[Point]) -> Tuple[float, float, float, float]:
+    xs = [x for x, _ in points]
+    ys = [y for _, y in points]
+    if not xs:
+        return 0.0, 0.0, 0.0, 0.0
+    return min(xs), max(xs), min(ys), max(ys)
+
+
+def slider_compensation_stats(
+    workpiece_root: List[Point],
+    workpiece_tip: List[Point],
+    toolpath_root: List[Point],
+    toolpath_tip: List[Point],
+) -> dict:
+    """Return chord/thickness % change of carriage toolpath vs foam-face workpiece."""
+
+    def face_stats(work: List[Point], tool: List[Point]) -> dict:
+        wx0, wx1, wy0, wy1 = _profile_bbox(work)
+        tx0, tx1, ty0, ty1 = _profile_bbox(tool)
+        wc, wt = wx1 - wx0, wy1 - wy0
+        tc, tt = tx1 - tx0, ty1 - ty0
+        return {
+            "chord_pct": ((tc / wc) - 1.0) * 100.0 if wc > 0 else 0.0,
+            "thickness_pct": ((tt / wt) - 1.0) * 100.0 if wt > 0 else 0.0,
+        }
+
+    return {
+        "root": face_stats(workpiece_root, toolpath_root),
+        "tip": face_stats(workpiece_tip, toolpath_tip),
+    }
+
+
+def _align_toolpath_to_workpiece(workpiece: List[Point], toolpath: List[Point]) -> List[Point]:
+    """Shift toolpath vertically so it shares the workpiece midline (overlay comparison)."""
+    if not workpiece or not toolpath:
+        return toolpath
+    _, _, wy0, wy1 = _profile_bbox(workpiece)
+    _, _, ty0, ty1 = _profile_bbox(toolpath)
+    dy = ((wy0 + wy1) / 2.0) - ((ty0 + ty1) / 2.0)
+    return _shift_profile_y(toolpath, dy)
+
+
+def _foam_centering_delta(points: List[Point], foam_height: float) -> float:
+    """Return the Y shift that centres a profile vertically in the foam block."""
+    ys = [y for _, y in points]
+    if not ys:
+        return 0.0
+    return foam_height / 2.0 - (min(ys) + max(ys)) / 2.0
+
+
+def _shift_profile_y(points: List[Point], delta: float) -> List[Point]:
+    if abs(delta) < 1e-6:
+        return points
+    return [(x, y + delta) for x, y in points]
+
+
 def _center_profiles_in_foam(root_points: List[Point], tip_points: List[Point],
                              foam_height: float) -> Tuple[List[Point], List[Point]]:
     """Shift profiles so their vertical centre sits on the foam mid-plane (50/50 block split)."""
-    parting = foam_height / 2.0
+    delta = _foam_centering_delta(root_points, foam_height)
+    return _shift_profile_y(root_points, delta), _shift_profile_y(tip_points, delta)
 
-    def _shift(pts: List[Point]) -> List[Point]:
-        ys = [y for _, y in pts]
-        if not ys:
-            return pts
-        mid = (min(ys) + max(ys)) / 2.0
-        delta = parting - mid
-        if abs(delta) < 1e-6:
-            return pts
-        return [(x, y + delta) for x, y in pts]
 
-    return _shift(root_points), _shift(tip_points)
+def _foam_face_centering_deltas(
+    root_chord, root_thickness, tip_chord, tip_thickness, foam_height,
+    upper, lower, *, washout, wing_type, kerf, offset_x, offset_y, offset_z, offset_a,
+    slider_separation, root_offset, foam_depth, machine_space: bool = True,
+) -> Tuple[float, float]:
+    """Vertical shifts to centre each foam-face profile independently in the block.
+
+    Y/Z user offsets are excluded so they shift the centred profile afterward.
+    """
+    ref_root, ref_tip = _profile_points_for_surface(
+        root_chord, root_thickness, tip_chord, tip_thickness, upper, lower, None,
+    )
+    ref_root, ref_tip = _apply_profile_transforms(
+        ref_root, ref_tip, tip_chord, washout, slider_separation, root_offset, foam_depth,
+        wing_type, kerf, offset_x, offset_a, closed=True,
+        machine_space=machine_space,
+    )
+    return (
+        _foam_centering_delta(ref_root, foam_height),
+        _foam_centering_delta(ref_tip, foam_height),
+    )
+
+
+def _apply_vertical_offsets(
+    root_points: List[Point],
+    tip_points: List[Point],
+    offset_y: float,
+    offset_z: float,
+    *,
+    wing_type: str,
+    machine_space: bool,
+) -> Tuple[List[Point], List[Point]]:
+    """Apply root Y / tip Z offsets after foam-block centering."""
+    oy, oz = offset_y, offset_z
+    if wing_type == "Left" and machine_space:
+        oy, oz = offset_z, offset_y
+    if abs(oy) >= 1e-6:
+        root_points = _shift_profile_y(root_points, oy)
+    if abs(oz) >= 1e-6:
+        tip_points = _shift_profile_y(tip_points, oz)
+    return root_points, tip_points
 
 
 def _apply_profile_transforms(root_points, tip_points, tip_chord, washout, slider_separation, root_offset,
-                            foam_depth, wing_type, kerf, offset_x, offset_y, offset_z, offset_a, closed: bool):
+                            foam_depth, wing_type, kerf, offset_x, offset_a, closed: bool,
+                            *, machine_space: bool = True):
     tip_points = _apply_washout(tip_points, tip_chord, washout)
-    root_points, tip_points = _apply_slider_scaling(root_points, tip_points, slider_separation, root_offset, foam_depth)
-    if wing_type == "Left":
-        root_points, tip_points = tip_points, root_points
-        offset_x, offset_y, offset_z, offset_a = offset_a, offset_z, offset_y, offset_x
     if kerf > 0:
         root_points = offset_points(root_points, kerf / 2, closed=closed)
         tip_points = offset_points(tip_points, kerf / 2, closed=closed)
-    root_points = [(x + offset_x, y + offset_y) for x, y in root_points]
-    tip_points = [(a + offset_a, z + offset_z) for a, z in tip_points]
-    return root_points, tip_points, offset_x, offset_y, offset_z, offset_a
+    root_points, tip_points = _apply_slider_scaling(root_points, tip_points, slider_separation, root_offset, foam_depth)
+    if wing_type == "Left" and machine_space:
+        root_points, tip_points = tip_points, root_points
+        offset_x, offset_a = offset_a, offset_x
+    root_points = [(x + offset_x, y) for x, y in root_points]
+    tip_points = [(a + offset_a, z) for a, z in tip_points]
+    return root_points, tip_points
 
 
 def _append_profile_pass(lines, root_points, tip_points, feedrate, foam_width, foam_height, foam_depth, label: str,
@@ -554,7 +730,6 @@ def tapered_airfoil(root_chord: float, root_thickness: float, tip_chord: float, 
     upper, lower = _load_airfoil_data(dat_path, naca_code, num_points)
 
     passes = []
-    split_block = False
     if cut_mode == CUT_MODE_UPPER:
         passes.append(("upper", "Upper surface pass", False))
     elif cut_mode == CUT_MODE_LOWER:
@@ -562,22 +737,29 @@ def tapered_airfoil(root_chord: float, root_thickness: float, tip_chord: float, 
     elif cut_mode == CUT_MODE_FULL:
         passes.append((None, "Full closed contour", True))
     else:
-        split_block = True
-        lines.append(f"(Foam block split at mid-plane Y/Z={foam_height / 2:.1f}mm for upper/lower mold halves)")
-        passes.append(("upper", "Upper surface pass - cut 1 of 2", False))
-        passes.append(("lower", "Lower surface pass - cut 2 of 2", False))
+        passes.append((None, "Full closed contour", True))
+
+    root_center_delta, tip_center_delta = _foam_face_centering_deltas(
+        root_chord, root_thickness, tip_chord, tip_thickness, foam_height,
+        upper, lower, washout=washout, wing_type=wing_type, kerf=kerf,
+        offset_x=offset_x, offset_y=0.0, offset_z=0.0, offset_a=offset_a,
+        slider_separation=slider_separation, root_offset=root_offset, foam_depth=foam_depth,
+    )
 
     pos = (0.0, 0.0, 0.0, 0.0)
     for surface, label, close_loop in passes:
         root_pts, tip_pts = _profile_points_for_surface(
             root_chord, root_thickness, tip_chord, tip_thickness, upper, lower, surface
         )
-        root_pts, tip_pts, _, _, _, _ = _apply_profile_transforms(
+        root_pts, tip_pts = _apply_profile_transforms(
             root_pts, tip_pts, tip_chord, washout, slider_separation, root_offset, foam_depth,
-            wing_type, kerf, offset_x, offset_y, offset_z, offset_a, closed=close_loop
+            wing_type, kerf, offset_x, offset_a, closed=close_loop,
         )
-        if split_block:
-            root_pts, tip_pts = _center_profiles_in_foam(root_pts, tip_pts, foam_height)
+        root_pts = _shift_profile_y(root_pts, root_center_delta)
+        tip_pts = _shift_profile_y(tip_pts, tip_center_delta)
+        root_pts, tip_pts = _apply_vertical_offsets(
+            root_pts, tip_pts, offset_y, offset_z, wing_type=wing_type, machine_space=True,
+        )
         pos = _append_profile_pass(
             lines, root_pts, tip_pts, feedrate, foam_width, foam_height, foam_depth, label, close_loop,
             current_x=pos[0], current_y=pos[1], current_z=pos[2], current_a=pos[3],
@@ -619,79 +801,6 @@ def polyline(points: List[Point], feedrate: float = config.POLYLINE_FEEDRATE, cu
     
     lines += footer()
     return "\n".join(lines) + "\n"
-
-
-def parse_gcode_path(gcode: str) -> List[Tuple[float, float, float, float, str]]:
-    """Parse G-code string and extract X,Y,Z,A coordinates and move type for all moves."""
-    points = []
-    current_x = 0.0
-    current_y = 0.0
-    current_z = 0.0
-    current_a = 0.0
-    for line in gcode.split('\n'):
-        line = line.strip()
-        if not line or line.startswith('(') or line.startswith(';') or line.startswith('G21') or line.startswith('G17') or line.startswith('G90') or line.startswith('M3') or line.startswith('M5'):
-            continue
-        move_type = None
-        if line.startswith('G0'):
-            move_type = 'G0'
-        elif line.startswith('G1'):
-            move_type = 'G1'
-        if move_type:
-            # Extract X, Y, Z, A
-            x_match = re.search(r'X(-?\d+\.?\d*)', line)
-            y_match = re.search(r'Y(-?\d+\.?\d*)', line)
-            z_match = re.search(r'Z(-?\d+\.?\d*)', line)
-            a_match = re.search(r'A(-?\d+\.?\d*)', line)
-            new_x = current_x if not x_match else float(x_match.group(1))
-            new_y = current_y if not y_match else float(y_match.group(1))
-            new_z = current_z if not z_match else float(z_match.group(1))
-            new_a = current_a if not a_match else float(a_match.group(1))
-            # Add point with type
-            points.append((new_x, new_y, new_z, new_a, move_type))
-            current_x, current_y, current_z, current_a = new_x, new_y, new_z, new_a
-    return points
-
-
-def parse_gcode_moves(gcode: str) -> List[dict]:
-    """Parse G-code string and extract all moves with type, coordinates, and feedrate."""
-    moves = []
-    current_x = 0.0
-    current_y = 0.0
-    current_z = 0.0
-    current_a = 0.0
-    current_f = None
-    for line in gcode.split('\n'):
-        line = line.strip()
-        if not line or line.startswith('(') or line.startswith(';') or line.startswith('G21') or line.startswith('G17') or line.startswith('G90') or line.startswith('M3') or line.startswith('M5'):
-            continue
-        move_type = None
-        if line.startswith('G0'):
-            move_type = 'G0'
-        elif line.startswith('G1'):
-            move_type = 'G1'
-        if move_type:
-            # Extract X, Y, Z, A, F
-            x_match = re.search(r'X(-?\d+\.?\d*)', line)
-            y_match = re.search(r'Y(-?\d+\.?\d*)', line)
-            z_match = re.search(r'Z(-?\d+\.?\d*)', line)
-            a_match = re.search(r'A(-?\d+\.?\d*)', line)
-            f_match = re.search(r'F(-?\d+\.?\d*)', line)
-            new_x = current_x if not x_match else float(x_match.group(1))
-            new_y = current_y if not y_match else float(y_match.group(1))
-            new_z = current_z if not z_match else float(z_match.group(1))
-            new_a = current_a if not a_match else float(a_match.group(1))
-            new_f = current_f if not f_match else float(f_match.group(1))
-            moves.append({
-                'type': move_type,
-                'x': new_x,
-                'y': new_y,
-                'z': new_z,
-                'a': new_a,
-                'f': new_f
-            })
-            current_x, current_y, current_z, current_a, current_f = new_x, new_y, new_z, new_a, new_f
-    return moves
 
 
 # Simple Shape G-code Notes:
@@ -774,36 +883,6 @@ def rectangle(width: float, height: float, feedrate: float = config.POLYLINE_FEE
     return "\n".join(lines) + "\n"
 
 
-def line_intersects_box(start: Tuple[float, float, float, float], end: Tuple[float, float, float, float], box_min: Tuple[float, float, float, float], box_max: Tuple[float, float, float, float]) -> bool:
-    """Check if line segment from start to end intersects the axis-aligned box defined by box_min and box_max."""
-    sx, sy, sz, sa = start
-    ex, ey, ez, ea = end
-    bx_min, by_min, bz_min, ba_min = box_min
-    bx_max, by_max, bz_max, ba_max = box_max
-
-    def check_dim(s: float, e: float, b_min: float, b_max: float) -> Tuple[float, float]:
-        if s == e:
-            if s < b_min or s > b_max:
-                return 1.0, 0.0  # No intersection
-            else:
-                return 0.0, 1.0  # Entire segment in range
-        t1 = (b_min - s) / (e - s)
-        t2 = (b_max - s) / (e - s)
-        t_min = min(t1, t2)
-        t_max = max(t1, t2)
-        return t_min, t_max
-
-    tx_min, tx_max = check_dim(sx, ex, bx_min, bx_max)
-    ty_min, ty_max = check_dim(sy, ey, by_min, by_max)
-    tz_min, tz_max = check_dim(sz, ez, bz_min, bz_max)
-    ta_min, ta_max = check_dim(sa, ea, ba_min, ba_max)
-
-    t_min = max(tx_min, ty_min, tz_min, ta_min)
-    t_max = min(tx_max, ty_max, tz_max, ta_max)
-
-    return t_min <= t_max and t_min <= 1.0 and t_max >= 0.0
-
-
 def parse_holes_text(text: str) -> list:
     """Parse lightning hole lines: span_mm, diameter_mm [, chord_percent]."""
     holes = []
@@ -838,50 +917,227 @@ def parse_spars_text(text: str) -> list:
     return spars
 
 
-def adjust_gcode_for_block_safety(gcode: str, foam_width: float, foam_height: float, foam_depth: float, feedrate: float) -> str:
-    """Adjust G-code to ensure no rapid moves (G0) pass through the foam block.
-    If a G0 move intersects the block, change it to G1 with cutting feedrate."""
-    lines = gcode.split('\n')
-    adjusted_lines = []
-    current_x, current_y, current_z, current_a = 0.0, 0.0, 0.0, 0.0
-    box_min = (0.0, 0.0, 0.0, 0.0)
-    box_max = (foam_width, foam_height, foam_depth, foam_width)  # Assuming A is similar to X for simplicity
+def _prepare_foam_face_profiles(
+    root_chord, root_thickness, tip_chord, tip_thickness, foam_height, *,
+    dat_path=None, naca_code=None, num_points=100,
+    offset_x=0.0, offset_y=0.0, offset_z=0.0, offset_a=0.0,
+    slider_separation=0.0, root_offset=0.0, foam_depth=0.0,
+    washout=0.0, wing_type="Right", cut_mode=CUT_MODE_FULL,
+    upper=None, lower=None, kerf=0.0, machine_space: bool = True,
+):
+    """Build foam-face coordinates. machine_space=False keeps geometric root/tip on each face."""
+    upper, lower = _resolve_airfoil(upper, lower) if upper is not None else _load_airfoil_data(dat_path, naca_code, num_points)
+    if cut_mode == CUT_MODE_FULL:
+        surface = None
+    elif cut_mode == CUT_MODE_LOWER:
+        surface = "lower"
+    else:
+        surface = "upper"
 
-    for line in lines:
-        line = line.strip()
-        if not line or line.startswith('(') or line.startswith(';') or line.startswith('G21') or line.startswith('G17') or line.startswith('G90') or line.startswith('M3') or line.startswith('M5'):
-            adjusted_lines.append(line)
+    root_center_delta, tip_center_delta = _foam_face_centering_deltas(
+        root_chord, root_thickness, tip_chord, tip_thickness, foam_height,
+        upper, lower, washout=washout, wing_type=wing_type, kerf=kerf,
+        offset_x=offset_x, offset_y=0.0, offset_z=0.0, offset_a=offset_a,
+        slider_separation=slider_separation, root_offset=root_offset, foam_depth=foam_depth,
+        machine_space=machine_space,
+    )
+
+    root_pts, tip_pts = _profile_points_for_surface(
+        root_chord, root_thickness, tip_chord, tip_thickness, upper, lower, surface,
+    )
+    root_pts, tip_pts = _apply_profile_transforms(
+        root_pts, tip_pts, tip_chord, washout, slider_separation, root_offset, foam_depth,
+        wing_type, kerf, offset_x, offset_a,
+        closed=(cut_mode == CUT_MODE_FULL), machine_space=machine_space,
+    )
+    root_pts = _shift_profile_y(root_pts, root_center_delta)
+    tip_pts = _shift_profile_y(tip_pts, tip_center_delta)
+    root_pts, tip_pts = _apply_vertical_offsets(
+        root_pts, tip_pts, offset_y, offset_z, wing_type=wing_type, machine_space=machine_space,
+    )
+
+    if cut_mode in (CUT_MODE_UPPER, CUT_MODE_LOWER):
+        if root_pts and root_pts[0][0] > root_pts[-1][0]:
+            root_pts = list(reversed(root_pts))
+            tip_pts = list(reversed(tip_pts))
+    return root_pts, tip_pts
+
+
+def prepare_display_profiles(root_chord, root_thickness, tip_chord, tip_thickness, foam_height, *, dat_path=None, naca_code=None, num_points=100, offset_x=0.0, offset_y=0.0, offset_z=0.0, offset_a=0.0, slider_separation=900.0, root_offset=150.0, foam_depth=600.0, washout=0.0, wing_type="Right", cut_mode=CUT_MODE_FULL, upper=None, lower=None):
+    """Nominal finished part at each foam face (geometric root/tip, no machine correction)."""
+    return _prepare_foam_face_profiles(
+        root_chord, root_thickness, tip_chord, tip_thickness, foam_height,
+        dat_path=dat_path, naca_code=naca_code, num_points=num_points,
+        offset_x=offset_x, offset_y=offset_y, offset_z=offset_z, offset_a=offset_a,
+        slider_separation=0.0, root_offset=0.0, foam_depth=0.0,
+        washout=washout, wing_type=wing_type, cut_mode=cut_mode,
+        upper=upper, lower=lower, kerf=0.0, machine_space=False,
+    )
+
+
+def prepare_machine_carriage_profiles(root_chord, root_thickness, tip_chord, tip_thickness, foam_height, *, dat_path=None, naca_code=None, num_points=100, offset_x=0.0, offset_y=0.0, offset_z=0.0, offset_a=0.0, slider_separation=900.0, root_offset=150.0, foam_depth=600.0, washout=0.0, wing_type="Right", cut_mode=CUT_MODE_FULL, upper=None, lower=None, kerf=0.0):
+    """G-code carriage coordinates: (X,Y) root axis and (A,Z) tip axis."""
+    return _prepare_foam_face_profiles(
+        root_chord, root_thickness, tip_chord, tip_thickness, foam_height,
+        dat_path=dat_path, naca_code=naca_code, num_points=num_points,
+        offset_x=offset_x, offset_y=offset_y, offset_z=offset_z, offset_a=offset_a,
+        slider_separation=slider_separation, root_offset=root_offset, foam_depth=foam_depth,
+        washout=washout, wing_type=wing_type, cut_mode=cut_mode,
+        upper=upper, lower=lower, kerf=kerf, machine_space=True,
+    )
+
+
+def map_toolpath_to_foam_faces(
+    machine_root: List[Point],
+    machine_tip: List[Point],
+    *,
+    wing_type: str = "Right",
+) -> Tuple[List[Point], List[Point]]:
+    """Align machine carriage profiles to root/tip foam-face plot panels.
+
+    G-code swaps root/tip carriages for left wings; plot panels stay geometric root/tip.
+    """
+    if wing_type == "Left":
+        return machine_tip, machine_root
+    return machine_root, machine_tip
+
+
+def prepare_toolpath_profiles(root_chord, root_thickness, tip_chord, tip_thickness, foam_height, *, dat_path=None, naca_code=None, num_points=100, offset_x=0.0, offset_y=0.0, offset_z=0.0, offset_a=0.0, slider_separation=900.0, root_offset=150.0, foam_depth=600.0, washout=0.0, wing_type="Right", cut_mode=CUT_MODE_FULL, upper=None, lower=None, kerf=0.0, align_to_workpiece: bool = True):
+    """Slider-compensated carriage toolpath for each foam-face panel.
+
+    Root carriage is solved larger than the root-face workpiece; tip carriage smaller
+    than the tip-face workpiece (wire cone between offset foam faces).
+    """
+    machine_root, machine_tip = prepare_machine_carriage_profiles(
+        root_chord, root_thickness, tip_chord, tip_thickness, foam_height,
+        dat_path=dat_path, naca_code=naca_code, num_points=num_points,
+        offset_x=offset_x, offset_y=offset_y, offset_z=offset_z, offset_a=offset_a,
+        slider_separation=slider_separation, root_offset=root_offset, foam_depth=foam_depth,
+        washout=washout, wing_type=wing_type, cut_mode=cut_mode,
+        upper=upper, lower=lower, kerf=kerf,
+    )
+    tool_root, tool_tip = map_toolpath_to_foam_faces(machine_root, machine_tip, wing_type=wing_type)
+    if not align_to_workpiece:
+        return tool_root, tool_tip
+    work_root, work_tip = prepare_display_profiles(
+        root_chord, root_thickness, tip_chord, tip_thickness, foam_height,
+        dat_path=dat_path, naca_code=naca_code, num_points=num_points,
+        offset_x=offset_x, offset_y=offset_y, offset_z=offset_z, offset_a=offset_a,
+        washout=washout, wing_type=wing_type, cut_mode=cut_mode,
+        upper=upper, lower=lower,
+    )
+    return (
+        _align_toolpath_to_workpiece(work_root, tool_root),
+        _align_toolpath_to_workpiece(work_tip, tool_tip),
+    )
+
+
+def parse_gcode_path(gcode: str) -> List[Tuple[float, float, float, float, str]]:
+    """Parse G-code and return (X, Y, Z, A, move_type) for each G0/G1 move."""
+    points: List[Tuple[float, float, float, float, str]] = []
+    current_x = current_y = current_z = current_a = 0.0
+    skip_prefixes = ("G21", "G17", "G90", "M3", "M5", "G4")
+    for raw in gcode.split("\n"):
+        line = raw.strip()
+        if not line or line.startswith("(") or line.startswith(";"):
             continue
+        if any(line.startswith(p) for p in skip_prefixes):
+            continue
+        move_type = None
+        if line.startswith("G0"):
+            move_type = "G0"
+        elif line.startswith("G1"):
+            move_type = "G1"
+        if move_type is None:
+            continue
+        x_match = re.search(r"X(-?\d+\.?\d*)", line)
+        y_match = re.search(r"Y(-?\d+\.?\d*)", line)
+        z_match = re.search(r"Z(-?\d+\.?\d*)", line)
+        a_match = re.search(r"A(-?\d+\.?\d*)", line)
+        current_x = float(x_match.group(1)) if x_match else current_x
+        current_y = float(y_match.group(1)) if y_match else current_y
+        current_z = float(z_match.group(1)) if z_match else current_z
+        current_a = float(a_match.group(1)) if a_match else current_a
+        points.append((current_x, current_y, current_z, current_a, move_type))
+    return points
 
-        if line.startswith('G0') or line.startswith('G1'):
-            # Parse the move
-            move_type = 'G0' if line.startswith('G0') else 'G1'
-            x_match = re.search(r'X(-?\d+\.?\d*)', line)
-            y_match = re.search(r'Y(-?\d+\.?\d*)', line)
-            z_match = re.search(r'Z(-?\d+\.?\d*)', line)
-            a_match = re.search(r'A(-?\d+\.?\d*)', line)
-            f_match = re.search(r'F(-?\d+\.?\d*)', line)
 
-            new_x = current_x if not x_match else float(x_match.group(1))
-            new_y = current_y if not y_match else float(y_match.group(1))
-            new_z = current_z if not z_match else float(z_match.group(1))
-            new_a = current_a if not a_match else float(a_match.group(1))
+def foam_face_paths_from_gcode(gcode: str) -> Tuple[List[Tuple[float, float, str]], List[Tuple[float, float, str]]]:
+    """Split parsed G-code into root-face (X,Y) and tip-face (A,Z) move sequences."""
+    root_path = [(x, y, t) for x, y, _z, _a, t in parse_gcode_path(gcode)]
+    tip_path = [(a, z, t) for _x, _y, z, a, t in parse_gcode_path(gcode)]
+    return root_path, tip_path
 
-            start = (current_x, current_y, current_z, current_a)
-            end = (new_x, new_y, new_z, new_a)
 
-            if move_type == 'G0' and line_intersects_box(start, end, box_min, box_max):
-                # Change to G1 with feedrate
-                parts = line.replace('G0', 'G1').split()
-                if not any(p.startswith('F') for p in parts):
-                    parts.append(f"F{feedrate:.1f}")
-                adjusted_line = ' '.join(parts)
-                adjusted_lines.append(adjusted_line)
-            else:
-                adjusted_lines.append(line)
+def gcode_cut_paths_for_foam_faces(
+    gcode: str,
+    *,
+    wing_type: str = "Right",
+) -> Tuple[List[Tuple[float, float, str]], List[Tuple[float, float, str]]]:
+    """Map parsed G-code axes to root/tip foam-face plot panels.
 
-            current_x, current_y, current_z, current_a = new_x, new_y, new_z, new_a
-        else:
-            adjusted_lines.append(line)
+    Right wing: root carriage drives X/Y, tip carriage drives A/Z.
+    Left wing: G-code swaps those carriages, so panels swap too.
+    """
+    xy_path, az_path = foam_face_paths_from_gcode(gcode)
+    if wing_type == "Left":
+        return az_path, xy_path
+    return xy_path, az_path
 
-    return '\n'.join(adjusted_lines) + '\n'
+
+def foam_face_paths_from_move_points(
+    points: List[Tuple[float, float, float, float, str]],
+    *,
+    wing_type: str = "Right",
+) -> Tuple[List[Tuple[float, float, str]], List[Tuple[float, float, str]]]:
+    """Map parsed move tuples to root/tip foam-face plot panels."""
+    xy_path = [(x, y, t) for x, y, _z, _a, t in points]
+    az_path = [(a, z, t) for _x, _y, z, a, t in points]
+    if wing_type == "Left":
+        return az_path, xy_path
+    return xy_path, az_path
+
+
+def parse_gcode_moves(gcode: str) -> List[dict]:
+    """Parse G-code and extract moves with type, coordinates, and feedrate."""
+    moves = []
+    current_x = 0.0
+    current_y = 0.0
+    current_z = 0.0
+    current_a = 0.0
+    current_f = None
+    skip_prefixes = ("G21", "G17", "G90", "M3", "M5", "G4")
+    for raw in gcode.split('\n'):
+        line = raw.strip()
+        if not line or line.startswith("(") or line.startswith(";"):
+            continue
+        if any(line.startswith(p) for p in skip_prefixes):
+            continue
+        move_type = None
+        if line.startswith("G0"):
+            move_type = 'G0'
+        elif line.startswith("G1"):
+            move_type = 'G1'
+        if move_type is None:
+            continue
+        x_match = re.search(r"X(-?\d+\.?\d*)", line)
+        y_match = re.search(r"Y(-?\d+\.?\d*)", line)
+        z_match = re.search(r"Z(-?\d+\.?\d*)", line)
+        a_match = re.search(r"A(-?\d+\.?\d*)", line)
+        f_match = re.search(r"F(-?\d+\.?\d*)", line)
+        new_x = current_x if not x_match else float(x_match.group(1))
+        new_y = current_y if not y_match else float(y_match.group(1))
+        new_z = current_z if not z_match else float(z_match.group(1))
+        new_a = current_a if not a_match else float(a_match.group(1))
+        new_f = current_f if not f_match else float(f_match.group(1))
+        moves.append({
+            'type': move_type,
+            'x': new_x,
+            'y': new_y,
+            'z': new_z,
+            'a': new_a,
+            'f': new_f,
+        })
+        current_x, current_y, current_z, current_a, current_f = new_x, new_y, new_z, new_a, new_f
+    return moves
+

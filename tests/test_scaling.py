@@ -142,17 +142,14 @@ class TestIntegrationScaling(unittest.TestCase):
         )
         self.assertNotIn("Adjusted for slider separation", gcode)
 
-    def test_path_interpolation(self):
-        """Test that interpolated points at foam faces match desired"""
-        # This would require parsing G-code and checking interpolation
-        # For now, just ensure no errors
+    def test_gcode_has_moves(self):
         gcode = gcodegen.tapered_airfoil(
             root_chord=200, root_thickness=20, tip_chord=150, tip_thickness=15,
             length=600, foam_height=40, feedrate=200, wire_length=60,
             slider_separation=900, root_offset=150, foam_depth=600
         )
-        points = gcodegen.parse_gcode_path(gcode)
-        self.assertGreater(len(points), 0)
+        self.assertIn("G1", gcode)
+        self.assertIn("M3", gcode)
 
 
 if __name__ == '__main__':

@@ -18,8 +18,8 @@ import numpy as np
 from . import gcodegen
 from . import config
 from . import plotter
-from . import simulation
 from . import settings_manager
+from . import simulation
 
 
 class CollapsibleSection(QWidget):
@@ -83,6 +83,9 @@ class MainWindow(QMainWindow):
         self.current_project_path = None
         self.desired_root_points = None
         self.desired_tip_points = None
+        self.toolpath_root_points = None
+        self.toolpath_tip_points = None
+
         self._generated_gcode = ""
 
         self.create_menu_bar()
@@ -176,15 +179,14 @@ class MainWindow(QMainWindow):
         cutting_form.addRow(self.kerf_enable)
         self.cut_mode_combo = QComboBox()
         self.cut_mode_combo.addItems([
-            gcodegen.CUT_MODE_BOTH,
             gcodegen.CUT_MODE_UPPER,
             gcodegen.CUT_MODE_LOWER,
             gcodegen.CUT_MODE_FULL,
         ])
         self.cut_mode_combo.setCurrentText(config.DEFAULT_CUT_MODE)
         self.cut_mode_combo.setToolTip(
-            "Upper/Lower: separate hot-wire passes (recommended).\n"
-            "Full (closed): legacy single closed-loop cut."
+            "Upper Only / Lower Only: single hot-wire pass for that surface.\n"
+            "Full (closed): single closed contour cut that enters and exits, leaving the core."
         )
         cutting_form.addRow("Cut mode", self.cut_mode_combo)
         cutting_section.body_layout().addLayout(cutting_form)
@@ -337,20 +339,14 @@ class MainWindow(QMainWindow):
         self.offset_z_input.textChanged.connect(self.debounce_on_airfoil)
         self.offset_a_input.textChanged.connect(self.debounce_on_airfoil)
         self.washout_input.textChanged.connect(self.debounce_on_airfoil)
-        self.wing_type_combo.currentTextChanged.connect(self.debounce_on_airfoil)
+        self.wing_type_combo.currentTextChanged.connect(self.on_airfoil)
         self.cut_mode_combo.currentTextChanged.connect(self.debounce_on_airfoil)
         self.lightning_holes_input.textChanged.connect(self.debounce_on_airfoil)
         self.spars_input.textChanged.connect(self.debounce_on_airfoil)
 
-        # gcode view
         self.gcode_view = QTextEdit()
-
-        # simulation view
         self.simulation_view = QTextEdit()
         self.simulation_view.setPlaceholderText("Simulation output will appear here...")
-
-        # Connect G-code changes to update airfoil views
-        self.gcode_view.textChanged.connect(self.update_airfoil_views)
 
     def setup_layout(self):
         # Central area: root and tip profiles stacked vertically using a splitter so they
@@ -403,7 +399,6 @@ class MainWindow(QMainWindow):
         # The form inside will stay usable; user can drag the dock sash.
         self.addDockWidget(Qt.RightDockWidgetArea, self.params_dock)
 
-        # Bottom dock: G-code + simulation (hidden until simulation runs)
         self.left_widget = QTabWidget()
         self.left_widget.addTab(self.gcode_view, "G-code")
         self.left_widget.addTab(self.simulation_view, "Simulation")
@@ -424,14 +419,12 @@ class MainWindow(QMainWindow):
         self._plot_layout_timer.timeout.connect(self._initial_plot_layout)
 
     def initialize_managers(self):
-        # Simulation manager
         self.simulation_manager = simulation.SimulationManager(
             on_log_update=lambda line: self.simulation_view.append(line),
-            on_plot_update=lambda points: self.update_airfoil_views_with_points(points, self.desired_root_points, self.desired_tip_points),
-            on_simulation_end=self.on_simulation_end
+            on_plot_update=lambda points: self.update_airfoil_views_with_points(points),
+            on_simulation_end=self.on_simulation_end,
         )
 
-        # Settings and projects
         self.settings_file = Path.cwd() / "settings.json"
         self.projects_dir = Path.cwd() / "projects"
         self.settings_manager = settings_manager.SettingsManager(self.settings_file, self.projects_dir)
@@ -443,8 +436,7 @@ class MainWindow(QMainWindow):
 
         self.plotter = plotter.AirfoilPlotter(
             self.root_figure, self.root_canvas, self.tip_figure, self.tip_canvas,
-            self.foam_width, self.foam_height, self.foam_depth,
-            config.DEFAULT_SLIDER_SEPARATION, config.DEFAULT_ROOT_OFFSET, parent=self,
+            self.foam_width, self.foam_height, self.foam_depth, parent=self,
         )
         self.root_canvas._plotter = self.plotter
         self.tip_canvas._plotter = self.plotter
@@ -470,19 +462,6 @@ class MainWindow(QMainWindow):
         painter.end()
         return QIcon(pixmap)
 
-    def create_gcode_icon(self):
-        pixmap = QPixmap(32, 32)
-        pixmap.fill(Qt.transparent)
-        painter = QPainter(pixmap)
-        font = QFont()
-        font.setBold(True)
-        font.setPointSize(12)
-        painter.setFont(font)
-        painter.setPen(Qt.green)
-        painter.drawText(pixmap.rect(), Qt.AlignCenter, "GC")
-        painter.end()
-        return QIcon(pixmap)
-
     def create_toolbar(self):
         toolbar = self.addToolBar('Actions')
         toolbar.setToolButtonStyle(Qt.ToolButtonIconOnly)  # Compact icons
@@ -494,18 +473,6 @@ class MainWindow(QMainWindow):
         visualize_btn.triggered.connect(self.on_visualize)
         toolbar.addAction(visualize_btn)
 
-        # Static 2D cutting path (no animation)
-        self.show_path_action.setIcon(self.style().standardIcon(QStyle.SP_FileDialogListView))
-        self.show_path_action.setToolTip('Show cutting path (2D, no animation)')
-        toolbar.addAction(self.show_path_action)
-
-        # 3D G-code visualization
-        visualize_gcode_btn = QAction(self)
-        visualize_gcode_btn.setIcon(self.create_gcode_icon())
-        visualize_gcode_btn.setToolTip('3D G-code path (static)')
-        visualize_gcode_btn.triggered.connect(self.on_visualize_gcode)
-        toolbar.addAction(visualize_gcode_btn)
-
         # Save NC
         save_btn = QAction(self)
         save_btn.setIcon(self.style().standardIcon(QStyle.SP_DialogSaveButton))
@@ -513,13 +480,11 @@ class MainWindow(QMainWindow):
         save_btn.triggered.connect(self.on_save)
         toolbar.addAction(save_btn)
 
-        # Simulate Cutting
         self.simulate_action = QAction(self)
         self.simulate_action.setIcon(self.style().standardIcon(QStyle.SP_MediaPlay))
         self.simulate_action.setToolTip('Simulate Cutting')
         self.simulate_action.triggered.connect(self.on_simulate)
         toolbar.addAction(self.simulate_action)
-
 
     def create_menu_bar(self):
         menubar = self.menuBar()
@@ -549,11 +514,6 @@ class MainWindow(QMainWindow):
         self.show_params_action.setChecked(True)
         self.show_params_action.triggered.connect(self.toggle_params_panel)
         view_menu.addAction(self.show_params_action)
-        self.show_path_action = QAction('Show Cutting Path', self)
-        self.show_path_action.setCheckable(True)
-        self.show_path_action.setChecked(False)
-        self.show_path_action.triggered.connect(self.on_toggle_cutting_path)
-        view_menu.addAction(self.show_path_action)
 
         # Actions menu
         actions_menu = menubar.addMenu('Actions')
@@ -561,11 +521,6 @@ class MainWindow(QMainWindow):
         visualize_3d_action.setIcon(self.create_3d_icon())
         visualize_3d_action.triggered.connect(self.on_visualize)
         actions_menu.addAction(visualize_3d_action)
-        actions_menu.addAction(self.show_path_action)
-        visualize_gcode_action = QAction('3D G-code Path', self)
-        visualize_gcode_action.setIcon(self.create_gcode_icon())
-        visualize_gcode_action.triggered.connect(self.on_visualize_gcode)
-        actions_menu.addAction(visualize_gcode_action)
         save_nc_action = QAction('Save NC', self)
         save_nc_action.setIcon(self.style().standardIcon(QStyle.SP_DialogSaveButton))
         save_nc_action.triggered.connect(self.on_save)
@@ -598,33 +553,17 @@ class MainWindow(QMainWindow):
     def toggle_params_panel(self, checked: bool):
         self.params_dock.setVisible(checked)
 
-    def on_toggle_cutting_path(self, checked: bool):
-        """Toggle static 2D toolpath overlay on the main airfoil plots."""
-        self._refresh_main_plots()
-        msg = "Cutting path shown (red=cut, blue=rapid)" if checked else "Target profile shown"
-        self.statusBar().showMessage(msg)
-
     def _refresh_main_plots(self):
-        """Redraw main plots: animated sim, static path, or target profile."""
+        """Redraw foam-face plots: workpiece vs slider-compensated carriage toolpath."""
         if self.simulation_manager.state == 'running':
             return
-        if getattr(self, 'show_path_action', None) and self.show_path_action.isChecked():
-            g = (self._generated_gcode or "").strip()
-            if g:
-                try:
-                    points = gcodegen.parse_gcode_path(g)
-                    self.update_airfoil_views_with_points(
-                        points, self.desired_root_points, self.desired_tip_points,
-                    )
-                    return
-                except Exception:
-                    pass
-            self.show_path_action.setChecked(False)
         if self.desired_root_points and self.desired_tip_points:
-            self.plotter.plot_desired_airfoil_profiles(
-                self.desired_root_points, self.desired_tip_points,
-                getattr(self, 'offset_x', 0), getattr(self, 'offset_y', 0),
-                getattr(self, 'offset_z', 0), getattr(self, 'offset_a', 0),
+            self.plotter.plot_foam_face_profiles(
+                workpiece_root_points=self.desired_root_points,
+                workpiece_tip_points=self.desired_tip_points,
+                toolpath_root_points=self.toolpath_root_points,
+                toolpath_tip_points=self.toolpath_tip_points,
+                wing_type=self.wing_type_combo.currentText(),
             )
 
     def on_kerf_enable_changed(self, state):
@@ -659,41 +598,32 @@ class MainWindow(QMainWindow):
             self.file_input.addAction(self.browse_action, QLineEdit.TrailingPosition)
             self.on_airfoil()
 
-    def update_airfoil_views(self):
-        """Update the 2D airfoil profile views for root and tip by parsing the G-code."""
+    def clear_airfoil_views(self):
+        """Clear the 2D airfoil profile views."""
         self.update_airfoil_views_with_desired(None, None)
 
-    def update_airfoil_views_with_points(self, points, desired_root_points=None, desired_tip_points=None):
-        """Update the 2D airfoil profile views with given points."""
-        full_root_xlim = getattr(self, 'full_root_xlim', None)
-        full_root_ylim = getattr(self, 'full_root_ylim', None)
-        full_tip_xlim = getattr(self, 'full_tip_xlim', None)
-        full_tip_ylim = getattr(self, 'full_tip_ylim', None)
-        self.plotter.update_2d_airfoil_plots(points, desired_root_points, desired_tip_points, full_root_xlim, full_root_ylim, full_tip_xlim, full_tip_ylim, getattr(self, 'offset_x', 0), getattr(self, 'offset_y', 0), getattr(self, 'offset_z', 0), getattr(self, 'offset_a', 0))
-
     def update_airfoil_views_with_desired(self, desired_root_points, desired_tip_points):
-        """Update the 2D airfoil profile views with desired points."""
-        gcode_text = self.gcode_view.toPlainText().strip()
-        if not gcode_text:
-            # Clear plots if no G-code
+        """Update the 2D airfoil profile views with desired points (only final foam profile)."""
+        if desired_root_points and desired_tip_points:
+            self.plotter.plot_desired_airfoil_profiles(desired_root_points, desired_tip_points)
+        else:
             self.root_figure.clear()
             self.root_canvas.draw()
             self.tip_figure.clear()
             self.tip_canvas.draw()
-            return
 
-        try:
-            # Parse G-code to get points
-            points = gcodegen.parse_gcode_path(gcode_text)
-            self.update_airfoil_views_with_points(points, desired_root_points, desired_tip_points)
-
-        except Exception as e:
-            # On parsing error, clear plots
-            self.status_label.setText(f"Error parsing G-code: {e}")
-            self.root_figure.clear()
-            self.root_canvas.draw()
-            self.tip_figure.clear()
-            self.tip_canvas.draw()
+    def update_airfoil_views_with_points(self, points):
+        """Update plots with incremental G-code moves during simulation."""
+        self.plotter.plot_cut_simulation(
+            move_points=points,
+            workpiece_root_points=self.desired_root_points,
+            workpiece_tip_points=self.desired_tip_points,
+            wing_type=self.wing_type_combo.currentText(),
+            full_root_xlim=getattr(self, 'full_root_xlim', None),
+            full_root_ylim=getattr(self, 'full_root_ylim', None),
+            full_tip_xlim=getattr(self, 'full_tip_xlim', None),
+            full_tip_ylim=getattr(self, 'full_tip_ylim', None),
+        )
 
     def _params(self):
         try:
@@ -797,11 +727,10 @@ class MainWindow(QMainWindow):
                 kerf = float(self.kerf_input.text())
                 if kerf < 0:
                     raise ValueError("Kerf must be non-negative")
-                if kerf > 10.0:  # in mm
-                    raise ValueError("Kerf too large (>10mm)")
-                units = self.kerf_units.currentText()
-                if units == "inches":
+                if self.kerf_units.currentText() == "inches":
                     kerf *= 25.4
+                if kerf > 10.0:
+                    raise ValueError("Kerf too large (>10mm)")
             except Exception:
                 kerf = config.FALLBACK_KERF
         else:
@@ -810,6 +739,9 @@ class MainWindow(QMainWindow):
         cut_mode = self.cut_mode_combo.currentText()
         lightning_holes = gcodegen.parse_holes_text(self.lightning_holes_input.toPlainText())
         spars = gcodegen.parse_spars_text(self.spars_input.toPlainText())
+        if slider_separation > 0 and root_offset >= 0 and foam_depth > 0:
+            if not (root_offset == 0 and foam_depth == slider_separation):
+                gcodegen.validate_slider_geometry(slider_separation, root_offset, foam_depth)
         return feed, root_w, root_h_percent, tip_w, tip_h_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, kerf, slider_separation, root_offset, washout, wing_type, cut_mode, lightning_holes, spars
 
     def on_select_dat(self):
@@ -856,7 +788,7 @@ class MainWindow(QMainWindow):
                                              lightning_holes=lightning_holes or None, spars=spars or None)
         return g, original_root_thickness, original_tip_thickness, desired_root_thickness, desired_tip_thickness
 
-    def update_calculations(self, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_width, foam_height, foam_depth, airfoil_type, num_points, original_root_thickness, original_tip_thickness, desired_root_thickness, desired_tip_thickness, kerf, slider_separation, root_offset, washout, wing_type, cut_mode, lightning_holes, spars):
+    def update_calculations(self, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_width, foam_height, foam_depth, airfoil_type, num_points, original_root_thickness, original_tip_thickness, desired_root_thickness, desired_tip_thickness, kerf, slider_separation, root_offset, washout, wing_type, cut_mode, lightning_holes, spars, slider_stats=None):
         # Compute tip_offset and check validity
         tip_offset = slider_separation - root_offset - foam_depth
         warning = ""
@@ -865,17 +797,31 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Invalid Configuration", f"Tip offset is negative ({tip_offset:.1f}mm). The foam block depth ({foam_depth}mm) exceeds the available space between sliders ({slider_separation}mm) minus root offset ({root_offset}mm). Please adjust the values.")
 
         # display calculations
+        slider_line = ""
+        if slider_stats:
+            rs, ts = slider_stats["root"], slider_stats["tip"]
+            slider_line = (
+                f"\nSlider toolpath vs foam face: "
+                f"Root carriage +{rs['chord_pct']:.1f}% chord / +{rs['thickness_pct']:.1f}% thick, "
+                f"Tip carriage {ts['chord_pct']:.1f}% chord / {ts['thickness_pct']:.1f}% thick"
+            )
         calc_text = f"Root Chord: {root_chord}mm, Original Thickness: {original_root_thickness:.1f}mm, Change: {root_percent:.1f}%, Final: {desired_root_thickness:.1f}mm\n" \
                     f"Tip Chord: {tip_chord}mm, Original Thickness: {original_tip_thickness:.1f}mm, Change: {tip_percent:.1f}%, Final: {desired_tip_thickness:.1f}mm\n" \
                     f"Span: {length}mm, Wire Length: {wire_l}mm, Tip Washout: {washout:.1f}°, Wing Type: {wing_type}, Cut Mode: {cut_mode}\n" \
                     f"Foam Block: {foam_width}x{foam_height}x{foam_depth} mm\n" \
-                    f"Machine: Slider Separation: {slider_separation}mm, Root Offset: {root_offset}mm, Tip Offset: {tip_offset:.1f}mm\n" \
+                    f"Machine: Slider Separation: {slider_separation}mm, Root Offset: {root_offset}mm, Tip Offset: {tip_offset:.1f}mm" \
+                    f"{slider_line}\n" \
                     f"Features: {len(lightning_holes)} lightning hole(s), {len(spars)} spar slot(s)\n" \
                     f"Airfoil: {airfoil_type}, Points: {num_points}, Kerf: {kerf:.3f}mm{warning}"
         self.calc_view.setText(calc_text)
 
     def on_airfoil(self):
-        feed, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, kerf, slider_separation, root_offset, washout, wing_type, cut_mode, lightning_holes, spars = self._params()
+        try:
+            feed, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, kerf, slider_separation, root_offset, washout, wing_type, cut_mode, lightning_holes, spars = self._params()
+        except ValueError as e:
+            QMessageBox.warning(self, "Invalid machine geometry", str(e))
+            self.statusBar().showMessage(str(e))
+            return
         # Store offsets for plotting
         self.offset_x = offset_x
         self.offset_y = offset_y
@@ -890,93 +836,72 @@ class MainWindow(QMainWindow):
         elif airfoil_type == "File-based":
             dat_path = self.file_input.text().strip() or self.selected_dat
 
-        # Load airfoil data
-        if naca_code:
-            upper, lower = gcodegen.get_naca_airfoil(naca_code, num_points=num_points)
-            is_naca = True
-        elif dat_path:
-            upper, lower = gcodegen.load_airfoil_from_dat(dat_path)
-            is_naca = False
-        else:
-            upper, lower = gcodegen.load_airfoil_from_dat(config.DEFAULT_DAT_FILE)
-            is_naca = False
+        try:
+            # Load airfoil data
+            if naca_code:
+                upper, lower = gcodegen.get_naca_airfoil(naca_code, num_points=num_points)
+                is_naca = True
+            elif dat_path:
+                upper, lower = gcodegen.load_airfoil_from_dat(dat_path)
+                is_naca = False
+            else:
+                upper, lower = gcodegen.load_airfoil_from_dat(config.DEFAULT_DAT_FILE)
+                is_naca = False
 
-        g, original_root_thickness, original_tip_thickness, desired_root_thickness, desired_tip_thickness = self.generate_gcode(
-            feed, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, kerf, airfoil_type, naca_code, dat_path, slider_separation, root_offset, upper, lower, is_naca, washout, wing_type, cut_mode, lightning_holes, spars
-        )
+            g, original_root_thickness, original_tip_thickness, desired_root_thickness, desired_tip_thickness = self.generate_gcode(
+                feed, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, kerf, airfoil_type, naca_code, dat_path, slider_separation, root_offset, upper, lower, is_naca, washout, wing_type, cut_mode, lightning_holes, spars
+            )
 
-        self._generated_gcode = g
-        if self.gcode_dock.isVisible():
-            self.gcode_view.setPlainText(g)
-        # Store foam dimensions for 2D plots
-        self.foam_width = foam_width
-        self.foam_height = foam_height
-        self.foam_depth = foam_depth
-        self.plotter.update_foam_dims(foam_width, foam_height, foam_depth)
-        self.plotter.update_machine_dims(slider_separation, root_offset)
+            self._generated_gcode = g
+            if self.gcode_dock.isVisible():
+                self.gcode_view.setPlainText(g)
+            self.foam_width = foam_width
+            self.foam_height = foam_height
+            self.foam_depth = foam_depth
+            self.plotter.update_foam_dims(foam_width, foam_height, foam_depth)
+            self.plotter.update_machine_dims(slider_separation, root_offset)
 
-        self.update_calculations(root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_width, foam_height, foam_depth, airfoil_type, num_points, original_root_thickness, original_tip_thickness, desired_root_thickness, desired_tip_thickness, kerf, slider_separation, root_offset, washout, wing_type, cut_mode, lightning_holes, spars)
+            desired_root_points, desired_tip_points = gcodegen.prepare_display_profiles(
+                root_chord, desired_root_thickness, tip_chord, desired_tip_thickness, foam_height,
+                dat_path=dat_path, naca_code=naca_code if airfoil_type == "NACA" else None,
+                num_points=num_points, offset_x=offset_x, offset_y=offset_y,
+                offset_z=offset_z, offset_a=offset_a,
+                washout=washout, wing_type=wing_type,
+                cut_mode=cut_mode, upper=upper, lower=lower,
+            )
+            toolpath_root_points, toolpath_tip_points = gcodegen.prepare_toolpath_profiles(
+                root_chord, desired_root_thickness, tip_chord, desired_tip_thickness, foam_height,
+                dat_path=dat_path, naca_code=naca_code if airfoil_type == "NACA" else None,
+                num_points=num_points, offset_x=offset_x, offset_y=offset_y,
+                offset_z=offset_z, offset_a=offset_a,
+                slider_separation=slider_separation, root_offset=root_offset,
+                foam_depth=foam_depth, washout=washout, wing_type=wing_type,
+                cut_mode=cut_mode, upper=upper, lower=lower, kerf=kerf,
+            )
+            slider_stats = gcodegen.slider_compensation_stats(
+                desired_root_points, desired_tip_points,
+                toolpath_root_points, toolpath_tip_points,
+            )
+            self.update_calculations(root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_width, foam_height, foam_depth, airfoil_type, num_points, original_root_thickness, original_tip_thickness, desired_root_thickness, desired_tip_thickness, kerf, slider_separation, root_offset, washout, wing_type, cut_mode, lightning_holes, spars, slider_stats)
 
-        # Compute desired profiles for visualization (show upper+lower for reference)
-        desired_root_upper = gcodegen.get_upper_surface_points(root_chord, desired_root_thickness, upper, lower)
-        desired_root_lower = gcodegen.get_lower_surface_points(root_chord, desired_root_thickness, upper, lower)
-        desired_tip_upper = gcodegen.get_upper_surface_points(tip_chord, desired_tip_thickness, upper, lower)
-        desired_tip_lower = gcodegen.get_lower_surface_points(tip_chord, desired_tip_thickness, upper, lower)
-        desired_root_points = desired_root_upper + desired_root_lower[1:]
-        desired_tip_points = desired_tip_upper + desired_tip_lower[1:]
+            self.desired_root_points = desired_root_points
+            self.desired_tip_points = desired_tip_points
+            self.toolpath_root_points = toolpath_root_points
+            self.toolpath_tip_points = toolpath_tip_points
 
-        # Apply washout to desired tip points for visualization
-        if washout != 0:
-            import math
-            theta = math.radians(-washout)  # clockwise rotation
-            cx = tip_chord  # LE x
-            cy = 0  # LE y
-            desired_tip_points = [(cx + (x - cx) * math.cos(theta) - (y - cy) * math.sin(theta),
-                                   cy + (x - cx) * math.sin(theta) + (y - cy) * math.cos(theta)) for x, y in desired_tip_points]
-
-        # Apply geometric scaling for slider separation to match cutting paths
-        if slider_separation > 0 and root_offset >= 0 and not (root_offset == 0 and foam_depth == slider_separation):
-            D = slider_separation
-            O = root_offset
-            L = foam_depth
-            if L > D - O:
-                raise ValueError(f"Invalid geometry: foam depth {L}mm exceeds available space (D={D}mm - O={O}mm = {D-O}mm)")
-            o = O / D
-            l = L / D
-            t = o + l
-            alpha = 1 - o
-            beta = o
-            gamma = 1 - t
-            delta = t
-            det = alpha * delta - beta * gamma
-            if abs(det) < 1e-6:
-                raise ValueError(f"Invalid geometry: determinant is zero (D={D}, O={O}, L={L})")
-
-            scaled_desired_root = []
-            scaled_desired_tip = []
-            for (x_r, y_r), (x_t, y_t) in zip(desired_root_points, desired_tip_points):
-                machine_x_root = (delta * x_r - beta * x_t) / det
-                machine_a_tip = (-gamma * x_r + alpha * x_t) / det
-                machine_y_root = (delta * y_r - beta * y_t) / det
-                machine_z_tip = (-gamma * y_r + alpha * y_t) / det
-                scaled_desired_root.append((machine_x_root, machine_y_root))
-                scaled_desired_tip.append((machine_a_tip, machine_z_tip))
-            desired_root_points = scaled_desired_root
-            desired_tip_points = scaled_desired_tip
-
-        # Store desired points for simulation
-        self.desired_root_points = desired_root_points
-        self.desired_tip_points = desired_tip_points
-
-        self.status_label.setText("G-code generated successfully")
-        self.statusBar().showMessage("G-code generated successfully")
-        if self.simulation_manager.state != 'running':
-            self._refresh_main_plots()
-        # Auto-save settings
-        self.save_settings()
-        # Auto-save current project if exists
-        if self.settings_manager.get_current_project_path():
-            self.save_current_project()
+            self.status_label.setText("G-code generated successfully")
+            self.statusBar().showMessage("G-code generated successfully")
+            if self.simulation_manager.state != 'running':
+                self._refresh_main_plots()
+            self.save_settings()
+            if self.settings_manager.get_current_project_path():
+                self.save_current_project()
+        except ValueError as e:
+            QMessageBox.warning(self, "G-code generation failed", str(e))
+            self.statusBar().showMessage(str(e))
+        except Exception as e:
+            QMessageBox.critical(self, "G-code generation failed", str(e))
+            self.statusBar().showMessage(str(e))
 
 
     def on_save(self):
@@ -991,6 +916,50 @@ class MainWindow(QMainWindow):
                 self.status_label.setText(f"G-code saved to {Path(p).name}")
             except Exception as e:
                 QMessageBox.critical(self, "Save Error", f"Failed to save G-code to {p}: {e}")
+
+    def on_simulate(self):
+        if self.simulation_manager.state == 'running':
+            self.simulation_manager.stop_simulation()
+            self.status_label.setText("Simulation stopped")
+            return
+
+        try:
+            feed, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, kerf, slider_separation, root_offset, washout, wing_type, *_ = self._params()
+            gcode_text = (self._generated_gcode or self.gcode_view.toPlainText()).strip()
+            if not gcode_text:
+                QMessageBox.warning(self, "Simulation Error", "No G-code to simulate")
+                return
+
+            self.gcode_dock.show()
+            self.show_gcode_action.setChecked(True)
+            self.gcode_view.setPlainText(gcode_text)
+            self.simulation_view.clear()
+            self.update_airfoil_views_with_points([])
+
+            scale = config.SIM_SCALE
+            self.simulation_manager.start_simulation(gcode_text, scale, foam_width, foam_height)
+
+            self.full_root_xlim = self.simulation_manager.full_root_xlim
+            self.full_root_ylim = self.simulation_manager.full_root_ylim
+            self.full_tip_xlim = self.simulation_manager.full_tip_xlim
+            self.full_tip_ylim = self.simulation_manager.full_tip_ylim
+
+            self.simulate_action.setToolTip("Stop Simulation")
+            self.simulate_action.setIcon(self.style().standardIcon(QStyle.SP_MediaPause))
+            self.status_label.setText("Simulation started")
+            self.statusBar().showMessage("Simulation running…")
+            self.left_widget.setCurrentIndex(1)
+        except ValueError as e:
+            QMessageBox.warning(self, "Simulation Error", str(e))
+        except Exception as e:
+            QMessageBox.critical(self, "Simulation Error", f"Failed to start simulation: {e}")
+
+    def on_simulation_end(self):
+        self.simulate_action.setToolTip("Simulate Cutting")
+        self.simulate_action.setIcon(self.style().standardIcon(QStyle.SP_MediaPlay))
+        self.status_label.setText("Simulation completed")
+        self.statusBar().showMessage("Simulation completed")
+        self._refresh_main_plots()
 
     def on_visualize(self):
         try:
@@ -1039,125 +1008,6 @@ class MainWindow(QMainWindow):
             self.status_label.setText("3D wing visualization opened")
         except Exception as e:
             QMessageBox.critical(self, "Visualization Error", f"Failed to create 3D wing visualization: {e}")
-
-    def on_visualize_gcode(self):
-        try:
-            feed, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, kerf, slider_separation, root_offset, washout, wing_type, *_ = self._params()
-            # Use the G-code from the text edit widget
-            g = (self._generated_gcode or self.gcode_view.toPlainText()).strip()
-            if not g:
-                QMessageBox.warning(self, "Visualization Error", "No G-code to visualize")
-                return
-            # Parse points
-            points = gcodegen.parse_gcode_path(g)
-            if not points:
-                QMessageBox.warning(self, "Visualization Error", "No valid points found in G-code")
-                return
-            # Get desired profiles
-            airfoil_type = self.airfoil_type.currentText()
-            naca_code = None
-            dat_path = None
-            if airfoil_type == "NACA":
-                naca_code = self.naca_input.text().strip()
-            elif airfoil_type == "File-based":
-                dat_path = self.file_input.text().strip() or self.selected_dat
-            if naca_code:
-                upper, lower = gcodegen.get_naca_airfoil(naca_code, num_points=num_points)
-            elif dat_path:
-                upper, lower = gcodegen.load_airfoil_from_dat(dat_path)
-            else:
-                upper, lower = gcodegen.load_airfoil_from_dat(config.DEFAULT_DAT_FILE)
-            # Calculate desired thicknesses
-            original_max_t = max(abs(yu - yl) for (xu, yu), (xl, yl) in zip(upper, lower))
-            desired_root_thickness = original_max_t * root_chord * (1 + root_percent / 100)
-            desired_tip_thickness = original_max_t * tip_chord * (1 + tip_percent / 100)
-            desired_root_points = gcodegen.get_airfoil_points(root_chord, desired_root_thickness, upper, lower)
-            desired_tip_points = gcodegen.get_airfoil_points(tip_chord, desired_tip_thickness, upper, lower)
-            # Apply washout to desired tip points
-            if washout != 0:
-                import math
-                theta = math.radians(-washout)
-                cx = tip_chord
-                cy = 0
-                desired_tip_points = [(cx + (x - cx) * math.cos(theta) - (y - cy) * math.sin(theta),
-                                       cy + (x - cx) * math.sin(theta) + (y - cy) * math.cos(theta)) for x, y in desired_tip_points]
-            # Apply geometric scaling for slider separation to match cutting paths
-            if slider_separation > 0 and root_offset >= 0 and not (root_offset == 0 and foam_depth == slider_separation):
-                D = slider_separation
-                O = root_offset
-                L = foam_depth
-                if L > D - O:
-                    raise ValueError(f"Invalid geometry: foam depth {L}mm exceeds available space (D={D}mm - O={O}mm = {D-O}mm)")
-                o = O / D
-                l = L / D
-                t = o + l
-                alpha = 1 - o
-                beta = o
-                gamma = 1 - t
-                delta = t
-                det = alpha * delta - beta * gamma
-                if abs(det) < 1e-6:
-                    raise ValueError(f"Invalid geometry: determinant is zero (D={D}, O={O}, L={L})")
-
-                scaled_desired_root = []
-                scaled_desired_tip = []
-                for (x_r, y_r), (x_t, y_t) in zip(desired_root_points, desired_tip_points):
-                    machine_x_root = (delta * x_r - beta * x_t) / det
-                    machine_a_tip = (-gamma * x_r + alpha * x_t) / det
-                    machine_y_root = (delta * y_r - beta * y_t) / det
-                    machine_z_tip = (-gamma * y_r + alpha * y_t) / det
-                    scaled_desired_root.append((machine_x_root, machine_y_root))
-                    scaled_desired_tip.append((machine_a_tip, machine_z_tip))
-                desired_root_points = scaled_desired_root
-                desired_tip_points = scaled_desired_tip
-            self.plotter.plot_3d_gcode_paths(points, length, desired_root_points, desired_tip_points, offset_x, offset_y, offset_z, offset_a)
-        except Exception as e:
-            QMessageBox.critical(self, "Visualization Error", f"Failed to create 3D G-code visualization: {e}")
-
-    def on_simulate(self):
-        if self.simulation_manager.state == 'running':
-            # Stop simulation
-            self.simulation_manager.stop_simulation()
-            self.status_label.setText("Simulation stopped")
-            return
-
-        # Start simulation
-        try:
-            feed, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, kerf, slider_separation, root_offset, washout, wing_type, *_ = self._params()
-            gcode_text = (self._generated_gcode or self.gcode_view.toPlainText()).strip()
-            if not gcode_text:
-                QMessageBox.warning(self, "Simulation Error", "No G-code to simulate")
-                return
-
-            self.gcode_dock.show()
-            self.show_gcode_action.setChecked(True)
-            self.gcode_view.setPlainText(gcode_text)
-
-            # Clear simulation view
-            self.simulation_view.clear()
-
-            # Clear airfoil views for simulation start
-            self.update_airfoil_views_with_points([])
-
-            # Simulation parameters
-            scale = config.SIM_SCALE  # real-time scale
-
-            # Start simulation
-            self.simulation_manager.start_simulation(gcode_text, scale, foam_width, foam_height)
-
-            # Set plot limits
-            self.full_root_xlim = self.simulation_manager.full_root_xlim
-            self.full_root_ylim = self.simulation_manager.full_root_ylim
-            self.full_tip_xlim = self.simulation_manager.full_tip_xlim
-            self.full_tip_ylim = self.simulation_manager.full_tip_ylim
-
-            self.simulate_action.setText("Stop Simulation")
-            self.simulate_action.setToolTip("Stop Simulation")
-            self.simulate_action.setIcon(self.style().standardIcon(QStyle.SP_MediaPause))
-            self.status_label.setText("Simulation started")
-            self.left_widget.setCurrentIndex(1)  # Switch to Simulation tab
-        except Exception as e:
-            QMessageBox.critical(self, "Simulation Error", f"Failed to start simulation: {e}")
 
     def save_settings(self):
         """Save current settings to settings.json"""
@@ -1437,13 +1287,6 @@ class MainWindow(QMainWindow):
             return
         self.load_project_from_path(path)
 
-    def on_simulation_end(self):
-        self.simulate_action.setText("Simulate Cutting")
-        self.simulate_action.setToolTip("Simulate Cutting")
-        self.simulate_action.setIcon(self.style().standardIcon(QStyle.SP_MediaPlay))
-        self.status_label.setText("Simulation completed")
-        self._refresh_main_plots()
-
     def on_generate_shape(self, shape_type):
         """Handle shape generation from menu with improved popup dialogs."""
         from PySide6.QtWidgets import QDialog, QVBoxLayout, QHBoxLayout, QLabel, QDialogButtonBox
@@ -1529,7 +1372,7 @@ class MainWindow(QMainWindow):
         if self.gcode_dock.isVisible():
             self.gcode_view.setPlainText(gcode)
         self.status_label.setText(f"Line G-code generated (length: {length}mm, feed: {feedrate}mm/min, kerf: {kerf}mm)")
-        self.update_airfoil_views()
+        self.clear_airfoil_views()
 
     def generate_circle_gcode(self, diameter, feedrate, kerf):
         """Generate G-code for circle of given diameter."""
@@ -1539,7 +1382,7 @@ class MainWindow(QMainWindow):
         if self.gcode_dock.isVisible():
             self.gcode_view.setPlainText(gcode)
         self.status_label.setText(f"Circle G-code generated (diameter: {diameter}mm, feed: {feedrate}mm/min, kerf: {kerf}mm)")
-        self.update_airfoil_views()
+        self.clear_airfoil_views()
 
     def generate_rectangle_gcode(self, width, height, feedrate, kerf):
         """Generate G-code for rectangle of given dimensions."""
@@ -1549,17 +1392,39 @@ class MainWindow(QMainWindow):
         if self.gcode_dock.isVisible():
             self.gcode_view.setPlainText(gcode)
         self.status_label.setText(f"Rectangle G-code generated ({width}x{height}mm, feed: {feedrate}mm/min, kerf: {kerf}mm)")
-        self.update_airfoil_views()
+        self.clear_airfoil_views()
 
 
 def main():
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
 
+    # Force a light theme palette to prevent white-on-white text on macOS / Fusion
+    from PySide6.QtGui import QPalette, QColor
+    pal = QPalette()
+    pal.setColor(QPalette.Window, QColor("#f4f4f4"))
+    pal.setColor(QPalette.WindowText, QColor("#1a1a1a"))
+    pal.setColor(QPalette.Base, QColor("#ffffff"))
+    pal.setColor(QPalette.AlternateBase, QColor("#f0f0f0"))
+    pal.setColor(QPalette.ToolTipBase, QColor("#ffffdc"))
+    pal.setColor(QPalette.ToolTipText, QColor("#1a1a1a"))
+    pal.setColor(QPalette.Text, QColor("#1a1a1a"))
+    pal.setColor(QPalette.Button, QColor("#e8e8e8"))
+    pal.setColor(QPalette.ButtonText, QColor("#1a1a1a"))
+    pal.setColor(QPalette.BrightText, QColor("#ffffff"))
+    pal.setColor(QPalette.Highlight, QColor("#2d7dd2"))
+    pal.setColor(QPalette.HighlightedText, QColor("#ffffff"))
+    app.setPalette(pal)
+
     # Professional styling
     qss = """
     QWidget#options_panel {
         background-color: #ececec;
+    }
+    QWidget#options_panel QLabel,
+    QScrollArea QLabel,
+    QDockWidget QLabel {
+        color: #1a1a1a;
     }
     QWidget#section_header {
         background-color: #d8d8d8;
@@ -1567,7 +1432,7 @@ def main():
     }
     QLabel#section_title {
         font-weight: bold;
-        color: #2a2a2a;
+        color: #1a1a1a;
     }
     QToolButton#section_toggle {
         border: none;
@@ -1600,7 +1465,17 @@ def main():
         border: 1px solid #b0b0b0;
         border-radius: 2px;
         background: white;
+        color: #1a1a1a;
         min-height: 20px;
+    }
+    QLineEdit:focus {
+        border: 1px solid #2d7dd2;
+        background: #ffffff;
+        color: #000000;
+    }
+    QLineEdit:disabled {
+        color: #888888;
+        background: #f5f5f5;
     }
     QPushButton {
         padding: 5px 10px;
@@ -1617,6 +1492,8 @@ def main():
     QTextEdit {
         border: 1px solid #c0c0c0;
         border-radius: 3px;
+        color: #2a2a2a;
+        background: white;
     }
     QComboBox {
         border: 1px solid #b0b0b0;
@@ -1657,6 +1534,7 @@ def main():
     QDockWidget#params_dock::title {
         padding: 4px;
         background: #d0d0d0;
+        color: #1a1a1a;
     }
     """
     app.setStyleSheet(qss)

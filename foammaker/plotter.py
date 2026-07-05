@@ -1,11 +1,11 @@
 """Airfoil plotting utilities for FoamCutter."""
 from matplotlib.figure import Figure
-from matplotlib.patches import Rectangle
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from mpl_toolkits.mplot3d import Axes3D
 from PySide6.QtWidgets import QSizePolicy
 import numpy as np
 from . import config
+from . import gcodegen
 
 
 class ExpandingFigureCanvas(FigureCanvasQTAgg):
@@ -15,24 +15,21 @@ class ExpandingFigureCanvas(FigureCanvasQTAgg):
         super().__init__(figure)
         self._figure = figure
         self._plotter = plotter
-        # Ignored: take all space the splitter gives us; don't lock to figure pixel size.
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
         self.setMinimumSize(0, 0)
 
     def resizeEvent(self, event):
-        # Let matplotlib set figure inches using device_pixel_ratio (critical on Retina).
         super().resizeEvent(event)
         if self._plotter is not None and self.width() > 20 and self.height() > 20:
             self._plotter.refit_visible_axes(self._figure)
 
 
 class AirfoilPlotter:
-    """Handles all matplotlib plotting logic for airfoil visualizations."""
+    """Handles matplotlib plotting for airfoil profile visualizations."""
 
-    # Axes occupy nearly the full canvas; limits are padded on resize to match widget aspect.
     _AXES_RECT = [0.03, 0.08, 0.94, 0.84]
 
-    def __init__(self, root_figure, root_canvas, tip_figure, tip_canvas, foam_width, foam_height, foam_depth, slider_separation=900.0, root_offset=150.0, parent=None):
+    def __init__(self, root_figure, root_canvas, tip_figure, tip_canvas, foam_width, foam_height, foam_depth, parent=None):
         self.root_figure = root_figure
         self.root_canvas = root_canvas
         self.tip_figure = tip_figure
@@ -40,8 +37,8 @@ class AirfoilPlotter:
         self.foam_width = foam_width
         self.foam_height = foam_height
         self.foam_depth = foam_depth
-        self.slider_separation = slider_separation
-        self.root_offset = root_offset
+        self.slider_separation = config.DEFAULT_SLIDER_SEPARATION
+        self.root_offset = config.DEFAULT_ROOT_OFFSET
         self._parent = parent
         self._preview_dialogs = []
 
@@ -53,17 +50,6 @@ class AirfoilPlotter:
     def update_machine_dims(self, slider_separation, root_offset):
         self.slider_separation = slider_separation
         self.root_offset = root_offset
-
-    def interpolate_profile(self, root_points, tip_points, fraction):
-        """Interpolate between root and tip profiles at given fraction (0=root, 1=tip)."""
-        if not root_points or not tip_points or len(root_points) != len(tip_points):
-            return None
-        interpolated = []
-        for (rx, ry), (tx, ty) in zip(root_points, tip_points):
-            ix = rx + fraction * (tx - rx)
-            iy = ry + fraction * (ty - ry)
-            interpolated.append((ix, iy))
-        return interpolated
 
     def _add_foam_block(self, ax, filled: bool = True) -> None:
         """Draw foam block, mid-plane parting line, and rapid-clearance band above."""
@@ -77,9 +63,26 @@ class AirfoilPlotter:
         ax.plot([0, w], [0, 0], color=edge_color, linewidth=edge_lw, solid_capstyle="butt", zorder=3)
         ax.plot([0, 0], [0, h], color=edge_color, linewidth=edge_lw, solid_capstyle="butt", zorder=3)
         ax.plot([0, w], [h, h], color=edge_color, linewidth=edge_lw, solid_capstyle="butt", zorder=3)
+        ax.plot([w, w], [0, h], color=edge_color, linewidth=edge_lw, solid_capstyle="butt", zorder=3)
         parting = h / 2.0
         ax.plot([0, w], [parting, parting], color="#505050", linewidth=1.2,
                 linestyle=(0, (5, 4)), zorder=2)
+
+    def _draw_target_profile(self, ax, points, label: str = "Foam face (workpiece)") -> None:
+        """Draw the nominal finished profile at the foam face."""
+        if not points:
+            return
+        xs, ys = zip(*points)
+        if points[0] == points[-1]:
+            ax.fill(xs, ys, color="#a5d6a7", alpha=0.30, zorder=2, linewidth=0)
+        ax.plot(xs, ys, color="#1b5e20", linewidth=2.8, label=label, zorder=3, solid_capstyle="round")
+
+    def _draw_carriage_toolpath(self, ax, points, label: str = "Carriage toolpath") -> None:
+        """Draw slider-compensated carriage path (bigger at root, smaller at tip)."""
+        if not points:
+            return
+        xs, ys = zip(*points)
+        ax.plot(xs, ys, color="#c62828", linewidth=2.2, label=label, zorder=4, solid_capstyle="round")
 
     def _is_profile_cut_move(self, x1: float, y1: float, x2: float, y2: float, safe: float) -> bool:
         """True for coordinated surface cuts; excludes plunges, retracts, and travel above the block."""
@@ -90,7 +93,7 @@ class AirfoilPlotter:
         return True
 
     def _plot_toolpath_segments(self, ax, points) -> None:
-        """Draw each cutting pass separately; travel/position only above the foam."""
+        """Draw G-code segments: red/purple cuts, blue rapids, orange positioning above foam."""
         h = self.foam_height
         safe = h + config.RAPID_CLEARANCE
         if len(points) < 2:
@@ -98,7 +101,7 @@ class AirfoilPlotter:
 
         rapid_labeled = position_labeled = False
         cut_colors = ("#c62828", "#6a1b9a")
-        cut_labels = ("Upper cut", "Lower cut")
+        cut_labels = ("Cut pass", "Cut pass 2")
         cut_idx = 0
         cut_labeled = {0: False, 1: False}
 
@@ -117,10 +120,9 @@ class AirfoilPlotter:
 
             if t2 == "G1" and self._is_profile_cut_move(x1, y1, x2, y2, safe):
                 color = cut_colors[cut_idx % len(cut_colors)]
-                label = None
                 slot = cut_idx % len(cut_colors)
-                if not cut_labeled[slot]:
-                    label = cut_labels[slot]
+                label = cut_labels[slot] if not cut_labeled[slot] else None
+                if label:
                     cut_labeled[slot] = True
                 ax.plot([x1, x2], [y1, y2], color=color, linewidth=2.2, label=label, zorder=6)
                 j = i + 1
@@ -142,26 +144,86 @@ class AirfoilPlotter:
                 position_labeled = True
             i += 1
 
-    def _airfoil_limits(self, all_x, all_y):
-        """Axis limits for the foam block + profile.
-        Tight pads so when we fill the space the block itself occupies most of the view.
-        """
-        data_x_max = max(all_x) if all_x else self.foam_width
-        data_y_max = max(all_y) if all_y else self.foam_height
-        x_max = max(self.foam_width, data_x_max)
-        y_max = max(self.foam_height, data_y_max)
-        pad_x = max(4.0, x_max * 0.01)
-        pad_y = max(2.0, y_max * 0.05)
-        return -pad_x, x_max + pad_x, -pad_y, y_max + pad_y
+    def _simulation_axis_limits(self, path_points, full_xlim, full_ylim):
+        """Fixed simulation limits with padding, or auto limits from path + foam block."""
+        all_x = [x for x, _y, _t in path_points]
+        all_y = [y for _x, y, _t in path_points]
+        all_x.extend([0, self.foam_width])
+        all_y.extend([0, self.foam_height])
+        if full_xlim and full_ylim:
+            x_min, x_max = full_xlim
+            y_min, y_max = full_ylim
+            pad_x = max((x_max - x_min) * 0.10, 8.0)
+            pad_y = max((y_max - y_min) * 0.10, 4.0)
+            return x_min - pad_x, x_max + pad_x, y_min - pad_y, y_max + pad_y
+        return self._foam_view_limits(
+            [(x, y) for x, y, _t in path_points] if path_points else None,
+        )
+
+    def plot_cut_simulation(
+        self,
+        move_points=None,
+        workpiece_root_points=None,
+        workpiece_tip_points=None,
+        wing_type: str = "Right",
+        full_root_xlim=None,
+        full_root_ylim=None,
+        full_tip_xlim=None,
+        full_tip_ylim=None,
+    ):
+        """Animate parsed G-code on root/tip foam-face panels over the workpiece."""
+        if not move_points:
+            for figure, canvas in (
+                (self.root_figure, self.root_canvas),
+                (self.tip_figure, self.tip_canvas),
+            ):
+                figure.clear()
+                canvas.draw()
+            return
+
+        root_path, tip_path = gcodegen.foam_face_paths_from_move_points(
+            move_points, wing_type=wing_type,
+        )
+        panels = (
+            (self.root_figure, self.root_canvas, "Root face", root_path,
+             workpiece_root_points, full_root_xlim, full_root_ylim),
+            (self.tip_figure, self.tip_canvas, "Tip face", tip_path,
+             workpiece_tip_points, full_tip_xlim, full_tip_ylim),
+        )
+        for figure, canvas, face, path, workpiece, xlim, ylim in panels:
+            ax = self._create_2d_figure_axes(figure)
+            x0, x1, y0, y1 = self._simulation_axis_limits(path, xlim, ylim)
+            ax.set_xlim(x0, x1)
+            ax.set_ylim(y0, y1)
+            self._store_data_limits(ax, x0, x1, y0, y1)
+            self._add_foam_block(ax)
+            self._draw_target_profile(ax, workpiece)
+            if len(path) > 1:
+                self._plot_toolpath_segments(ax, path)
+            self._finalize_2d_axis(ax, f"{face} — {wing_type} wing (cutting)", ncol=4)
+            canvas.draw()
+
+    def _foam_view_limits(self, *point_lists):
+        """Axis limits for the foam block and all overlaid paths."""
+        w, h = self.foam_width, self.foam_height
+        x0, x1 = -10.0, w + 10.0
+        y0, y1 = -8.0, h + 12.0
+        for points in point_lists:
+            if not points:
+                continue
+            xs = [p[0] for p in points]
+            ys = [p[1] for p in points]
+            if xs:
+                x0 = min(x0, min(xs) - 8.0)
+                x1 = max(x1, max(xs) + 8.0)
+            if ys:
+                y0 = min(y0, min(ys) - 4.0)
+                y1 = max(y1, max(ys) + 8.0)
+        return x0, x1, y0, y1
 
     def _create_2d_figure_axes(self, figure):
-        """Create an axes that will fill almost the entire canvas area.
-        The profile block will be mapped into this full space.
-        """
         figure.clear()
         self._clear_figure_legends(figure)
-        # Very large axes so the foam block + profile uses the open space fully.
-        # Small margins only for title and axis labels.
         figure.patch.set_facecolor("#f4f4f4")
         ax = figure.add_axes(self._AXES_RECT)
         ax.set_facecolor("#f0f0f0")
@@ -169,7 +231,6 @@ class AirfoilPlotter:
         return ax
 
     def _store_data_limits(self, ax, x0: float, x1: float, y0: float, y1: float) -> None:
-        """Remember the data bounding box; resize refit pads around this, never shrinks it."""
         ax._data_limits = (x0, x1, y0, y1)
 
     def _clear_figure_legends(self, figure) -> None:
@@ -180,7 +241,6 @@ class AirfoilPlotter:
             pass
 
     def _fit_axes_fill_width(self, ax) -> None:
-        """Fill the canvas at 1 mm = 1 mm by padding axis limits to the widget aspect."""
         ax.set_position(self._AXES_RECT)
 
         limits = getattr(ax, "_data_limits", None)
@@ -227,17 +287,16 @@ class AirfoilPlotter:
         ax.set_aspect("equal", adjustable="box")
 
     def refit_visible_axes(self, figure) -> None:
-        """Re-fit axes after the canvas/widget is resized."""
         for ax in figure.axes:
             if getattr(ax, "_airfoil_plot", False):
                 self._fit_axes_fill_width(ax)
 
     def _finalize_2d_axis(self, ax, title: str, ncol: int = 3) -> None:
-        """Labels + force full-space position."""
-        ax.set_title(title, fontsize=10, fontweight="bold", pad=2)
-        ax.set_xlabel("Chord (mm)", fontsize=8)
-        ax.set_ylabel("Thickness (mm)", fontsize=8)
-        ax.grid(True, which="major", linestyle=":", alpha=0.25, linewidth=0.6)
+        ax.set_title(title, fontsize=12, fontweight="bold", pad=4, color="#212121")
+        ax.set_xlabel("Chord (mm)", fontsize=10, color="#212121")
+        ax.set_ylabel("Thickness (mm)", fontsize=10, color="#212121")
+        ax.tick_params(labelsize=9, colors="#212121")
+        ax.grid(True, which="major", linestyle=":", alpha=0.35, linewidth=0.7)
         try:
             ax.spines["top"].set_visible(False)
             ax.spines["right"].set_visible(False)
@@ -259,21 +318,17 @@ class AirfoilPlotter:
             ax.legend(
                 handles, labels,
                 loc="upper right",
-                fontsize=7,
-                framealpha=0.9,
+                fontsize=8,
+                framealpha=0.95,
+                edgecolor="#888888",
+                labelcolor="#212121",
             )
 
-    def _place_legend_below(self, ax, figure, ncol: int = 3) -> None:
-        """Backward-compatible wrapper (now uses full-area layout)."""
-        self._finalize_2d_axis(ax, ax.get_title(), ncol)
-
     def _purge_preview_dialogs(self):
-        """Drop references to dialogs Qt has already destroyed."""
         from shiboken6 import isValid
         self._preview_dialogs = [d for d in self._preview_dialogs if isValid(d)]
 
     def _show_figure_dialog(self, fig: Figure, title: str):
-        """Show a matplotlib figure in an in-app Qt window (avoids macOS Preview PNG popups)."""
         from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT
         from PySide6.QtWidgets import QDialog, QVBoxLayout
         from PySide6.QtCore import Qt
@@ -301,165 +356,43 @@ class AirfoilPlotter:
         dialog.show()
         return dialog
 
-    def plot_desired_airfoil_profiles(self, desired_root_points=None, desired_tip_points=None,
-                                      offset_x=0, offset_y=0, offset_z=0, offset_a=0):
-        """Show prominent desired airfoil outlines without G-code toolpaths."""
-        if desired_root_points:
-            desired_root_points = [(x + offset_x, y + offset_y) for x, y in desired_root_points]
-        if desired_tip_points:
-            desired_tip_points = [(x + offset_a, y + offset_z) for x, y in desired_tip_points]
-
-        if desired_root_points and desired_tip_points and offset_y != offset_z:
-            diff = offset_z - offset_y
-            if diff > 0:
-                desired_root_points = [(x, y + diff) for x, y in desired_root_points]
-            elif diff < 0:
-                desired_tip_points = [(x, y - diff) for x, y in desired_tip_points]
-
-        for figure, canvas, title, points, face_label in (
-            (self.root_figure, self.root_canvas, "Root Airfoil", desired_root_points, "Foam root face"),
-            (self.tip_figure, self.tip_canvas, "Tip Airfoil", desired_tip_points, "Foam tip face"),
-        ):
-            if not points:
+    def plot_foam_face_profiles(
+        self,
+        workpiece_root_points=None,
+        workpiece_tip_points=None,
+        toolpath_root_points=None,
+        toolpath_tip_points=None,
+        wing_type: str = "Right",
+    ):
+        """Green = finished profile on foam face. Red = compensated carriage toolpath."""
+        panels = (
+            (self.root_figure, self.root_canvas, "Root face", workpiece_root_points, toolpath_root_points),
+            (self.tip_figure, self.tip_canvas, "Tip face", workpiece_tip_points, toolpath_tip_points),
+        )
+        for figure, canvas, face, workpiece, toolpath in panels:
+            title = f"{face} — {wing_type} wing"
+            if not workpiece and not toolpath:
                 figure.clear()
                 canvas.draw()
                 continue
             ax = self._create_2d_figure_axes(figure)
-            xs, ys = zip(*points)
-            all_x = list(xs) + [0, self.foam_width]
-            all_y = list(ys) + [0, self.foam_height]
-            x0, x1, y0, y1 = self._airfoil_limits(all_x, all_y)
+            x0, x1, y0, y1 = self._foam_view_limits(workpiece, toolpath)
             ax.set_xlim(x0, x1)
             ax.set_ylim(y0, y1)
             self._store_data_limits(ax, x0, x1, y0, y1)
             self._add_foam_block(ax)
-            ax.plot(xs, ys, color="#1a7f37", linewidth=2.8, label="Target profile", zorder=3)
-            ax.fill(xs, ys, color="#4caf50", alpha=0.12, zorder=2)
-            self._finalize_2d_axis(ax, title, ncol=1)
+            self._draw_target_profile(ax, workpiece)
+            self._draw_carriage_toolpath(ax, toolpath)
+            self._finalize_2d_axis(ax, title, ncol=2)
             canvas.draw()
 
-    def update_2d_airfoil_plots(self, points, desired_root_points=None, desired_tip_points=None, full_root_xlim=None, full_root_ylim=None, full_tip_xlim=None, full_tip_ylim=None, offset_x=0, offset_y=0, offset_z=0, offset_a=0):
-        # Apply offsets to desired profiles
-        if desired_root_points:
-            desired_root_points = [(x + offset_x, y + offset_y) for x, y in desired_root_points]
-        if desired_tip_points:
-            desired_tip_points = [(x + offset_a, y + offset_z) for x, y in desired_tip_points]
-
-        # Handle vertical alignment if offsets differ
-        if desired_root_points and desired_tip_points and offset_y != offset_z:
-            diff = offset_z - offset_y
-            if diff > 0:
-                desired_root_points = [(x, y + diff) for x, y in desired_root_points]
-            elif diff < 0:
-                desired_tip_points = [(x, y - diff) for x, y in desired_tip_points]
-        """Update the 2D airfoil profile views with given points."""
-        if not points:
-            # Clear plots if no points
-            self.root_figure.clear()
-            self.root_canvas.draw()
-            self.tip_figure.clear()
-            self.tip_canvas.draw()
-            return
-
-        # Extract root and tip points with type
-        root_points = [(x, y, t) for x, y, z, a, t in points]  # x=root_x, y=root_z, t=type
-        tip_points = [(a, z, t) for x, y, z, a, t in points]   # a=tip_x, z=tip_z, t=type
-
-        # Update root plot
-        if root_points:
-            ax_root = self._create_2d_figure_axes(self.root_figure)
-            # Use fixed limits if available (during simulation), else calculate
-            all_x = [x for x, y, t in root_points]
-            all_y = [y for x, y, t in root_points]
-            # Include foam block dimensions
-            all_x.extend([0, self.foam_width])
-            all_y.extend([0, self.foam_height])
-            if full_root_xlim:
-                x_min, x_max = full_root_xlim
-                y_min, y_max = full_root_ylim
-            else:
-                x_min, x_max = min(all_x), max(all_x)
-                y_min, y_max = min(all_y), max(all_y)
-            if full_root_xlim:
-                pad_x = (x_max - x_min) * 0.10
-                pad_y = (y_max - y_min) * 0.10
-                rx0, rx1 = x_min - pad_x, x_max + pad_x
-                ry0, ry1 = y_min - pad_y, y_max + pad_y
-                ax_root.set_xlim(rx0, rx1)
-                ax_root.set_ylim(ry0, ry1)
-                self._store_data_limits(ax_root, rx0, rx1, ry0, ry1)
-            else:
-                x0, x1, y0, y1 = self._airfoil_limits(all_x, all_y)
-                ax_root.set_xlim(x0, x1)
-                ax_root.set_ylim(y0, y1)
-                self._store_data_limits(ax_root, x0, x1, y0, y1)
-            self._add_foam_block(ax_root, filled=True)
-
-            # Add desired profile at foam root face (span = root_offset)
-            desired_plotted = False
-            if desired_root_points and desired_tip_points and len(desired_root_points) == len(desired_tip_points):
-                foam_root_profile = self.interpolate_profile(desired_root_points, desired_tip_points, self.root_offset / self.slider_separation)
-                if foam_root_profile:
-                    fx, fy = zip(*foam_root_profile)
-                    ax_root.plot(fx, fy, 'g-', linewidth=2, label='Desired at Foam Root')
-                    desired_plotted = True
-            # Plot lines between consecutive points based on the type of the move to the second point
-            if len(root_points) > 1:
-                self._plot_toolpath_segments(ax_root, root_points)
-            self._finalize_2d_axis(ax_root, "Root Airfoil")
-            if offset_y != offset_z:
-                ax_root.annotate(f'Offsets differ: offset_y={offset_y}, offset_z={offset_z}', xy=(0.02, 0.98), xycoords='axes fraction', ha='left', va='top', bbox=dict(boxstyle="round,pad=0.3", facecolor="yellow", alpha=0.5))
-        else:
-            self.root_figure.clear()
-        self.root_canvas.draw()
-
-        # Update tip plot
-        if tip_points:
-            ax_tip = self._create_2d_figure_axes(self.tip_figure)
-            # Use fixed limits if available (during simulation), else calculate
-            all_x = [x for x, y, t in tip_points]
-            all_y = [y for x, y, t in tip_points]
-            # Include foam block dimensions
-            all_x.extend([0, self.foam_width])
-            all_y.extend([0, self.foam_height])
-            if full_tip_xlim:
-                x_min, x_max = full_tip_xlim
-                y_min, y_max = full_tip_ylim
-            else:
-                x_min, x_max = min(all_x), max(all_x)
-                y_min, y_max = min(all_y), max(all_y)
-            if full_tip_xlim:
-                pad_x = (x_max - x_min) * 0.10
-                pad_y = (y_max - y_min) * 0.10
-                tx0, tx1 = x_min - pad_x, x_max + pad_x
-                ty0, ty1 = y_min - pad_y, y_max + pad_y
-                ax_tip.set_xlim(tx0, tx1)
-                ax_tip.set_ylim(ty0, ty1)
-                self._store_data_limits(ax_tip, tx0, tx1, ty0, ty1)
-            else:
-                x0, x1, y0, y1 = self._airfoil_limits(all_x, all_y)
-                ax_tip.set_xlim(x0, x1)
-                ax_tip.set_ylim(y0, y1)
-                self._store_data_limits(ax_tip, x0, x1, y0, y1)
-            self._add_foam_block(ax_tip, filled=True)
-
-            # Add desired profile at foam tip face (span = root_offset + foam_depth)
-            desired_plotted = False
-            if desired_root_points and desired_tip_points and len(desired_root_points) == len(desired_tip_points):
-                foam_tip_profile = self.interpolate_profile(desired_root_points, desired_tip_points, (self.root_offset + self.foam_depth) / self.slider_separation)
-                if foam_tip_profile:
-                    fx, fy = zip(*foam_tip_profile)
-                    ax_tip.plot(fx, fy, 'orange', linewidth=2, label='Desired at Foam Tip')
-                    desired_plotted = True
-            # Plot lines between consecutive points based on the type of the move to the second point
-            if len(tip_points) > 1:
-                self._plot_toolpath_segments(ax_tip, tip_points)
-            self._finalize_2d_axis(ax_tip, "Tip Airfoil")
-            if offset_y != offset_z:
-                ax_tip.annotate(f'Offsets differ: offset_y={offset_y}, offset_z={offset_z}', xy=(0.02, 0.98), xycoords='axes fraction', ha='left', va='top', bbox=dict(boxstyle="round,pad=0.3", facecolor="yellow", alpha=0.5))
-        else:
-            self.tip_figure.clear()
-        self.tip_canvas.draw()
+    def plot_desired_airfoil_profiles(self, desired_root_points=None, desired_tip_points=None, wing_type: str = "Right"):
+        """Backward-compatible wrapper — workpiece only."""
+        self.plot_foam_face_profiles(
+            workpiece_root_points=desired_root_points,
+            workpiece_tip_points=desired_tip_points,
+            wing_type=wing_type,
+        )
 
     def plot_3d_wing_surface(self, root_points, tip_points, root_chord, tip_chord, length, profile_name):
         """Plot 3D wing surface visualization in an in-app window."""
@@ -467,21 +400,17 @@ class AirfoilPlotter:
             raise ValueError("Root and tip points are required for 3D visualization")
         fig = Figure(figsize=(10, 8))
         ax = fig.add_subplot(111, projection='3d')
-        # Root airfoil at y = -length/2
         y_root = -length / 2
         x_root, z_root = zip(*root_points)
-        # Tip airfoil at y = length/2, shifted so TE aligns with root TE
         y_tip = length / 2
         shift_x = root_chord - tip_chord
         x_tip, z_tip = zip(*tip_points)
         x_tip_shifted = [x + shift_x for x in x_tip]
-        # Create surface mesh
         n = len(x_root)
         X = np.array([x_root, x_tip_shifted])
         Y = np.array([[y_root] * n, [y_tip] * n])
         Z = np.array([z_root, z_tip])
         ax.plot_surface(X, Y, Z, color='blue', alpha=0.7)
-        # Plot foam block wireframe
         vertices = np.array([
             [0, -self.foam_depth/2, 0],
             [self.foam_width, -self.foam_depth/2, 0],
@@ -504,7 +433,6 @@ class AirfoilPlotter:
         ax.set_ylabel('Span (mm)')
         ax.set_zlabel('Thickness (mm)')
         ax.set_title(f'{profile_name} Wing Surface with Foam Block')
-        # Set equal aspect including block
         all_x = list(x_root) + x_tip_shifted + [0, self.foam_width]
         max_range = max(max(all_x) - min(all_x), self.foam_depth, self.foam_height, max(z_root) - min(z_root))
         mid_x = (max(all_x) + min(all_x)) / 2
@@ -515,98 +443,3 @@ class AirfoilPlotter:
         ax.set_zlim(mid_z - max_range/2, mid_z + max_range/2)
         ax.view_init(elev=20, azim=45)
         self._show_figure_dialog(fig, f'{profile_name} — 3D Wing')
-
-    def plot_3d_gcode_paths(self, points, length, desired_root_points=None, desired_tip_points=None, offset_x=0, offset_y=0, offset_z=0, offset_a=0):
-        # Apply offsets to desired profiles
-        if desired_root_points:
-            desired_root_points = [(x + offset_x, y + offset_y) for x, y in desired_root_points]
-        if desired_tip_points:
-            desired_tip_points = [(x + offset_a, y + offset_z) for x, y in desired_tip_points]
-        """Plot 3D G-code cutting paths in an in-app window."""
-        # Extract root and tip coordinates
-        root_x = []
-        root_z = []
-        tip_x = []
-        tip_z = []
-        for x, y, z, a, t in points:
-            root_x.append(x)  # root chord
-            root_z.append(y)  # root thickness
-            tip_x.append(a)   # tip chord
-            tip_z.append(z)   # tip thickness
-        # 3D plot of cutting paths
-        fig = Figure(figsize=(10, 8))
-        ax = fig.add_subplot(111, projection='3d')
-        # Root slider path at span = 0
-        if root_x:
-            span_r = [0] * len(root_x)
-            ax.plot(root_x, span_r, root_z, label='Root Slider Path', color='blue', linestyle='--')
-        # Tip slider path at span = slider_separation
-        if tip_x:
-            span_t = [self.slider_separation] * len(tip_x)
-            ax.plot(tip_x, span_t, tip_z, label='Tip Slider Path', color='red', linestyle='--')
-        # Foam block from span = root_offset to root_offset + foam_depth
-        foam_vertices = np.array([
-            [0, self.root_offset, 0],
-            [self.foam_width, self.root_offset, 0],
-            [self.foam_width, self.root_offset + self.foam_depth, 0],
-            [0, self.root_offset + self.foam_depth, 0],
-            [0, self.root_offset, self.foam_height],
-            [self.foam_width, self.root_offset, self.foam_height],
-            [self.foam_width, self.root_offset + self.foam_depth, self.foam_height],
-            [0, self.root_offset + self.foam_depth, self.foam_height]
-        ])
-        foam_edges = [
-            [0,1], [1,2], [2,3], [3,0],
-            [4,5], [5,6], [6,7], [7,4],
-            [0,4], [1,5], [2,6], [3,7]
-        ]
-        for edge in foam_edges:
-            ax.plot3D(foam_vertices[edge, 0], foam_vertices[edge, 1], foam_vertices[edge, 2], color='black', linewidth=1, alpha=0.5)
-        # Desired profiles at foam faces
-        if desired_root_points:
-            fx, fy = zip(*desired_root_points)
-            span_foam_root = [self.root_offset] * len(fx)
-            ax.plot(fx, span_foam_root, fy, label='Desired at Foam Root', color='green', linestyle=':')
-        if desired_tip_points:
-            fx, fy = zip(*desired_tip_points)
-            span_foam_tip = [self.root_offset + self.foam_depth] * len(fx)
-            ax.plot(fx, span_foam_tip, fy, label='Desired at Foam Tip', color='orange', linestyle=':')
-        # Plot foam block wireframe
-        vertices = np.array([
-            [0, -self.foam_depth/2, 0],
-            [self.foam_width, -self.foam_depth/2, 0],
-            [self.foam_width, self.foam_depth/2, 0],
-            [0, self.foam_depth/2, 0],
-            [0, -self.foam_depth/2, self.foam_height],
-            [self.foam_width, -self.foam_depth/2, self.foam_height],
-            [self.foam_width, self.foam_depth/2, self.foam_height],
-            [0, self.foam_depth/2, self.foam_height]
-        ])
-        edges = [
-            [0,1], [1,2], [2,3], [3,0],
-            [4,5], [5,6], [6,7], [7,4],
-            [0,4], [1,5], [2,6], [3,7]
-        ]
-        for edge in edges:
-            ax.plot3D(vertices[edge, 0], vertices[edge, 1], vertices[edge, 2], color='black', linewidth=1, alpha=0.5)
-
-        ax.set_xlabel('Chord (X mm)')
-        ax.set_ylabel('Span (Y mm)')
-        ax.set_zlabel('Thickness (Z mm)')
-        ax.set_title('3D G-code Paths with Foam Block and Desired Profiles')
-        if root_x or tip_x:
-            ax.legend(loc='upper left', bbox_to_anchor=(1, 1))
-        # Set equal aspect including block
-        all_x = root_x + tip_x + [0, self.foam_width]
-        all_span = [0] * len(root_x) + [length] * len(tip_x) + [-self.foam_depth/2, self.foam_depth/2]
-        all_thickness = root_z + tip_z + [0, self.foam_height]
-        if all_x and all_thickness:
-            max_range = max(max(all_x) - min(all_x), max(all_span) - min(all_span), max(all_thickness) - min(all_thickness))
-            mid_x = (max(all_x) + min(all_x)) / 2
-            mid_y = (max(all_span) + min(all_span)) / 2
-            mid_z = (max(all_thickness) + min(all_thickness)) / 2
-            ax.set_xlim(mid_x - max_range/2, mid_x + max_range/2)
-            ax.set_ylim(mid_y - max_range/2, mid_y + max_range/2)
-            ax.set_zlim(mid_z - max_range/2, mid_z + max_range/2)
-        ax.view_init(elev=20, azim=45)
-        self._show_figure_dialog(fig, '3D G-code Paths')

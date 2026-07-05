@@ -16,9 +16,9 @@ class SimulationManager:
         self.start_time = None
         self.scale = 1.0
         self.timer = None
-        self.on_log_update = on_log_update  # callback: lambda line: simulation_view.append(line)
-        self.on_plot_update = on_plot_update  # callback: lambda points: update_airfoil_views_with_points(points)
-        self.on_simulation_end = on_simulation_end  # callback: lambda: ...
+        self.on_log_update = on_log_update
+        self.on_plot_update = on_plot_update
+        self.on_simulation_end = on_simulation_end
         self.full_root_xlim = None
         self.full_root_ylim = None
         self.full_tip_xlim = None
@@ -34,13 +34,11 @@ class SimulationManager:
         if not moves:
             raise ValueError("No valid G-code moves found for simulation")
 
-        # Clear previous
         self.log_entries = []
         self.points = gcodegen.parse_gcode_path(gcode_text)
         self.index = 0
         self.scale = scale
 
-        # Calculate plot limits
         if self.points:
             root_points = [(x, y) for x, y, z, a, t in self.points]
             tip_points = [(a, z) for x, y, z, a, t in self.points]
@@ -53,7 +51,6 @@ class SimulationManager:
                 self.full_tip_xlim = (min(list(x_tip) + [0, foam_width]), max(list(x_tip) + [0, foam_width]))
                 self.full_tip_ylim = (min(list(y_tip) + [0, foam_height]), max(list(y_tip) + [0, foam_height]))
 
-        # Simulation parameters
         current_pos = {'x': 0.0, 'y': 0.0, 'z': 0.0, 'a': 0.0}
         sim_time = 0.0
         rapid_feedrate = config.RAPID_FEEDRATE
@@ -70,13 +67,12 @@ class SimulationManager:
                     speed = move['f']
                 else:
                     speed = rapid_feedrate
-                time_taken = (dist / speed) * 60  # speed in units/min, time in seconds
+                time_taken = (dist / speed) * 60
             else:
                 time_taken = 0.0
 
             sim_time += time_taken
 
-            # Determine action
             if move['type'] == 'G1':
                 action = "Cutting"
             elif move['z'] > current_pos['z']:
@@ -84,18 +80,20 @@ class SimulationManager:
             else:
                 action = "Rapid move"
 
-            line = f"Timestamp: {sim_time:.2f}s - {action} to XY({move['x']:.2f}, {move['y']:.2f}) AZ({move['a']:.2f}, {move['z']:.2f})"
+            line = (
+                f"Timestamp: {sim_time:.2f}s - {action} to "
+                f"XY({move['x']:.2f}, {move['y']:.2f}) AZ({move['a']:.2f}, {move['z']:.2f})"
+            )
             is_cutting = move['type'] == 'G1'
             self.log_entries.append((sim_time, line, is_cutting))
 
             current_pos = {'x': move['x'], 'y': move['y'], 'z': move['z'], 'a': move['a']}
 
-        # Start timer
         self.start_time = time.time()
         self.state = 'running'
         self.timer = QTimer()
         self.timer.timeout.connect(self.update_simulation)
-        self.timer.start(50)  # update every 50ms
+        self.timer.start(50)
 
     def stop_simulation(self):
         if self.timer:

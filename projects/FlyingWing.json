@@ -24,7 +24,7 @@
   "root_offset": "150.0",
   "washout": "2",
   "wing_type": "Left",
-  "cut_mode": "Both (Upper then Lower)",
+  "cut_mode": "Full (closed)",
   "lightning_holes": "",
   "spars": ""
 }
