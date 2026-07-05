@@ -128,12 +128,10 @@ class TestGCodeGen(unittest.TestCase):
             nz = move["z"] if move["z"] is not None else cz
             na = move["a"] if move["a"] is not None else ca
             if move["type"] == "G0":
-                # No horizontal rapid through the foam interior (diagonal or along core)
                 dx = abs(nx - cx)
                 da = abs(na - ca)
                 inside = (cy < safe_y - 0.01 or cz < safe_y - 0.01)
-                on_bed = (cy <= 1e-6 and cz <= 1e-6 and ny <= 1e-6 and nz <= 1e-6)
-                if not on_bed and inside and (dx > 1.0 or da > 1.0):
+                if inside and (dx > 1.0 or da > 1.0):
                     self.fail(
                         f"G0 rapid travels through foam block: ({cx},{cy},{cz},{ca}) -> ({nx},{ny},{nz},{na})"
                     )
@@ -142,6 +140,63 @@ class TestGCodeGen(unittest.TestCase):
             if (move["y"] or 0) > 0 or (move["z"] or 0) > 0:
                 self.assertGreaterEqual(move["y"] or 0, safe_y - 0.01)
                 self.assertGreaterEqual(move["z"] or 0, safe_y - 0.01)
+
+    def test_both_mode_centers_profile_on_foam_midplane(self):
+        foam_height = 40.0
+        g = gcodegen.tapered_airfoil(
+            200, 20, 150, 15, 100, foam_height,
+            naca_code="0012", cut_mode=gcodegen.CUT_MODE_BOTH,
+            slider_separation=0, root_offset=0,
+        )
+        self.assertIn("Foam block split at mid-plane", g)
+        moves = gcodegen.parse_gcode_moves(g)
+        safe_y = foam_height + config.RAPID_CLEARANCE
+        profile_ys = [
+            m["y"] for m in moves
+            if m["type"] == "G1" and m["y"] is not None and 0.5 < m["y"] < safe_y - 0.01
+        ]
+        profile_zs = [
+            m["z"] for m in moves
+            if m["type"] == "G1" and m["z"] is not None and 0.5 < m["z"] < safe_y - 0.01
+        ]
+        parting = foam_height / 2.0
+        self.assertAlmostEqual((min(profile_ys) + max(profile_ys)) / 2.0, parting, delta=1.0)
+        self.assertAlmostEqual((min(profile_zs) + max(profile_zs)) / 2.0, parting, delta=1.0)
+
+    def test_g0_only_in_clearance_zone(self):
+        foam_height = 40.0
+        safe_y = foam_height + config.RAPID_CLEARANCE
+        g = gcodegen.tapered_airfoil(
+            200, 20, 150, 15, 100, foam_height,
+            naca_code="0012", cut_mode=gcodegen.CUT_MODE_BOTH,
+            slider_separation=0, root_offset=0, foam_width=300.0,
+        )
+        for move in gcodegen.parse_gcode_moves(g):
+            if move["type"] != "G0":
+                continue
+            if move["y"] is not None:
+                self.assertGreaterEqual(move["y"], safe_y - 0.01)
+            if move["z"] is not None:
+                self.assertGreaterEqual(move["z"], safe_y - 0.01)
+
+    def test_no_bed_level_rapids(self):
+        foam_height = 40.0
+        g = gcodegen.tapered_airfoil(
+            200, 20, 150, 15, 100, foam_height,
+            naca_code="0012", cut_mode=gcodegen.CUT_MODE_BOTH,
+            slider_separation=0, root_offset=0, foam_width=300.0,
+        )
+        moves = gcodegen.parse_gcode_moves(g)
+        cx, cy, cz, ca = 0.0, 0.0, 0.0, 0.0
+        for move in moves:
+            nx = move["x"] if move["x"] is not None else cx
+            ny = move["y"] if move["y"] is not None else cy
+            nz = move["z"] if move["z"] is not None else cz
+            na = move["a"] if move["a"] is not None else ca
+            if move["type"] == "G0" and (abs(nx - cx) > 1.0 or abs(na - ca) > 1.0):
+                self.assertGreaterEqual(cy, foam_height + config.RAPID_CLEARANCE - 0.01)
+                self.assertGreaterEqual(cz, foam_height + config.RAPID_CLEARANCE - 0.01)
+            cx, cy, cz, ca = nx, ny, nz, na
 
     def test_no_horizontal_core_exit(self):
         g = gcodegen.tapered_airfoil(

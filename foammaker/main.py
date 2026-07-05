@@ -281,6 +281,40 @@ class MainWindow(QMainWindow):
             popup = view.window()
             popup.setWindowFlags(Qt.Popup | Qt.FramelessWindowHint)
 
+    def _initial_plot_layout(self):
+        """After the window/docks settle, make the splitter and plots claim all central space."""
+        if not hasattr(self, "plot_splitter"):
+            return
+        try:
+            self.plot_splitter.updateGeometry()
+            sh = self.plot_splitter.height()
+            if sh > 50:
+                half = sh // 2
+                self.plot_splitter.setSizes([half, sh - half])
+        except Exception:
+            pass
+
+        if hasattr(self, "plotter"):
+            for figure, canvas in (
+                (self.root_figure, self.root_canvas),
+                (self.tip_figure, self.tip_canvas),
+            ):
+                if canvas.width() > 20 and canvas.height() > 20:
+                    self.plotter.refit_visible_axes(figure)
+                    canvas.draw_idle()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if not getattr(self, "_initial_layout_done", False):
+            self._initial_layout_done = True
+            # Defer until maximized geometry + dock layout are applied (esp. on macOS).
+            QTimer.singleShot(50, self._initial_plot_layout)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "plot_splitter"):
+            self._plot_layout_timer.start(80)
+
     def setup_connections(self):
         # Connect parameter inputs to auto-generate
         self.feed_input.textChanged.connect(self.debounce_on_airfoil)
@@ -319,28 +353,40 @@ class MainWindow(QMainWindow):
         self.gcode_view.textChanged.connect(self.update_airfoil_views)
 
     def setup_layout(self):
-        # Central area: root and tip profiles stacked vertically
+        # Central area: root and tip profiles stacked vertically using a splitter so they
+        # can truly expand to use most of the available window space. User can drag divider.
         central = QWidget()
         plots_layout = QVBoxLayout(central)
-        plots_layout.setContentsMargins(4, 4, 4, 4)
-        plots_layout.setSpacing(4)
+        plots_layout.setContentsMargins(0, 0, 0, 0)
+        plots_layout.setSpacing(0)
 
-        self.root_figure = Figure(figsize=(12, 2.2), dpi=100)
-        self.tip_figure = Figure(figsize=(12, 2.2), dpi=100)
+        # Tiny initial figure so matplotlib does not pin the widget to 1200×400 px.
+        self.root_figure = Figure(figsize=(1, 1), dpi=100)
+        self.tip_figure = Figure(figsize=(1, 1), dpi=100)
         self.root_canvas = plotter.ExpandingFigureCanvas(self.root_figure)
         self.tip_canvas = plotter.ExpandingFigureCanvas(self.tip_figure)
 
-        root_panel = QVBoxLayout()
-        root_panel.setContentsMargins(0, 0, 0, 0)
-        root_panel.addWidget(self.root_canvas)
+        def _plot_panel(canvas):
+            panel = QWidget()
+            panel.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+            layout = QVBoxLayout(panel)
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.setSpacing(0)
+            layout.addWidget(canvas)
+            return panel
 
-        tip_panel = QVBoxLayout()
-        tip_panel.setContentsMargins(0, 0, 0, 0)
-        tip_panel.addWidget(self.tip_canvas)
+        self.plot_splitter = QSplitter(Qt.Vertical)
+        self.plot_splitter.addWidget(_plot_panel(self.root_canvas))
+        self.plot_splitter.addWidget(_plot_panel(self.tip_canvas))
+        self.plot_splitter.setStretchFactor(0, 1)
+        self.plot_splitter.setStretchFactor(1, 1)
+        self.plot_splitter.setHandleWidth(3)
+        self.plot_splitter.setChildrenCollapsible(False)
+        self.plot_splitter.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
-        plots_layout.addLayout(root_panel, stretch=1)
-        plots_layout.addLayout(tip_panel, stretch=1)
+        plots_layout.addWidget(self.plot_splitter, stretch=1)
         self.setCentralWidget(central)
+        central.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
         # Right dock: all cutting / wing parameters (scroll when sections expand)
         self.params_scroll = QScrollArea()
@@ -352,8 +398,9 @@ class MainWindow(QMainWindow):
         self.params_dock = QDockWidget("Cutting Options", self)
         self.params_dock.setObjectName("params_dock")
         self.params_dock.setWidget(self.params_scroll)
-        self.params_dock.setMinimumWidth(260)
-        self.params_dock.setMaximumWidth(300)
+        self.params_dock.setMinimumWidth(240)
+        # No hard maximum so on large screens or when user wants the plots can have even more room.
+        # The form inside will stay usable; user can drag the dock sash.
         self.addDockWidget(Qt.RightDockWidgetArea, self.params_dock)
 
         # Bottom dock: G-code + simulation (hidden until simulation runs)
@@ -371,6 +418,10 @@ class MainWindow(QMainWindow):
         self.debounce_timer = QTimer()
         self.debounce_timer.setSingleShot(True)
         self.debounce_timer.timeout.connect(self.on_airfoil)
+
+        self._plot_layout_timer = QTimer()
+        self._plot_layout_timer.setSingleShot(True)
+        self._plot_layout_timer.timeout.connect(self._initial_plot_layout)
 
     def initialize_managers(self):
         # Simulation manager

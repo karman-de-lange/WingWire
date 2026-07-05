@@ -91,9 +91,11 @@ class TestAirfoilPlotter(unittest.TestCase):
 
         self.plotter.update_2d_airfoil_plots(points, desired_root_points, desired_tip_points, full_root_xlim, full_root_ylim, full_tip_xlim, full_tip_ylim)
 
-        # Check that fixed limits are used
-        mock_ax_root.set_xlim.assert_called_with(full_root_xlim[0] - 20.0, full_root_xlim[1] + 20.0)  # with padding
-        mock_ax_root.set_ylim.assert_called_with(full_root_ylim[0] - 10.0, full_root_ylim[1] + 10.0)
+        # Check that padded simulation limits are stored before canvas refit
+        mock_ax_root.set_xlim.assert_any_call(full_root_xlim[0] - 20.0, full_root_xlim[1] + 20.0)
+        mock_ax_root.set_ylim.assert_any_call(full_root_ylim[0] - 10.0, full_root_ylim[1] + 10.0)
+        mock_ax_root.set_position.assert_called()
+        mock_ax_root.set_aspect.assert_called_with("equal", adjustable="box")
 
     @patch.object(plotter.AirfoilPlotter, '_show_figure_dialog')
     @patch('foammaker.plotter.Figure')

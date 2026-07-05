@@ -63,8 +63,8 @@ SIM_SCALE = 10.0
 RAPID_CLEARANCE = 10.0  # mm above foam block for rapid moves
 
 # Window Dimensions
-WINDOW_MIN_WIDTH = 1200
-WINDOW_MIN_HEIGHT = 800
+WINDOW_MIN_WIDTH = 1000
+WINDOW_MIN_HEIGHT = 700
 
 # File Paths
 CLARK_Y_DAT = "clark_y.dat"
