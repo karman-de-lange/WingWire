@@ -4,15 +4,16 @@ import math
 import time
 import json
 from pathlib import Path
+import matplotlib
+matplotlib.use("Qt5Agg")
+from matplotlib.figure import Figure
+from matplotlib.backends.backend_qt5agg import FigureCanvasQTAgg
 from PySide6 import QtWidgets, QtCore, QtGui
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
                                    QHBoxLayout, QPushButton, QLabel, QLineEdit, QTextEdit, QFileDialog, QSplitter, QGroupBox, QFormLayout, QStyle, QTabWidget, QInputDialog, QScrollArea, QMessageBox, QCheckBox)
 from PySide6.QtGui import QAction
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QIcon, QPainter, QPixmap, QFont
-from matplotlib.backends.backend_qt5agg import FigureCanvasQTAgg
-import matplotlib.pyplot as plt
-from mpl_toolkits.mplot3d import Axes3D
 import numpy as np
 from . import gcodegen
 from . import config
@@ -312,11 +313,11 @@ class MainWindow(QMainWindow):
         right_widget = QWidget()
         right_layout = QVBoxLayout(right_widget)
         # Root airfoil plot
-        self.root_figure = plt.Figure()
+        self.root_figure = Figure()
         self.root_canvas = FigureCanvasQTAgg(self.root_figure)
         right_layout.addWidget(self.root_canvas)
         # Tip airfoil plot
-        self.tip_figure = plt.Figure()
+        self.tip_figure = Figure()
         self.tip_canvas = FigureCanvasQTAgg(self.tip_figure)
         right_layout.addWidget(self.tip_canvas)
         splitter.addWidget(right_widget)
