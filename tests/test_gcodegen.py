@@ -397,6 +397,38 @@ class TestGCodeGen(unittest.TestCase):
         self.assertAlmostEqual(min(cut_ys), min(y for _, y in tool_root), delta=0.05)
         self.assertAlmostEqual(max(cut_ys), max(y for _, y in tool_root), delta=0.05)
 
+    def test_large_kerf_value_is_not_clamped(self):
+        common = dict(
+            root_chord=200.0, root_thickness=20.0, tip_chord=150.0, tip_thickness=15.0,
+            foam_height=40.0, naca_code="0012", num_points=50,
+            slider_separation=0.0, root_offset=0.0, foam_depth=600.0,
+            wing_type="Right", cut_mode=gcodegen.CUT_MODE_FULL,
+        )
+        tool_20, _ = gcodegen.prepare_toolpath_profiles(**common, kerf=20.0, align_to_workpiece=False)
+        tool_2, _ = gcodegen.prepare_toolpath_profiles(**common, kerf=2.0, align_to_workpiece=False)
+        span_20 = max(x for x, _ in tool_20) - min(x for x, _ in tool_20)
+        span_2 = max(x for x, _ in tool_2) - min(x for x, _ in tool_2)
+        self.assertGreater(span_20, span_2)
+
+    def test_kerf_visible_on_upper_lower_toolpath_overlay(self):
+        import math
+        common = dict(
+            root_chord=200.0, root_thickness=20.0, tip_chord=150.0, tip_thickness=15.0,
+            foam_height=40.0, naca_code="0012", num_points=50,
+            slider_separation=900.0, root_offset=150.0, foam_depth=600.0,
+            wing_type="Right",
+        )
+        for cut_mode in (gcodegen.CUT_MODE_UPPER, gcodegen.CUT_MODE_LOWER):
+            work_root, _ = gcodegen.prepare_display_profiles(**common, cut_mode=cut_mode)
+            tool_root, _ = gcodegen.prepare_toolpath_profiles(
+                **common, kerf=2.0, cut_mode=cut_mode, align_to_workpiece=True,
+            )
+            dists = [
+                math.hypot(tx - wx, ty - wy)
+                for (wx, wy), (tx, ty) in zip(work_root, tool_root)
+            ]
+            self.assertGreater(max(dists), 0.5, msg=cut_mode)
+
     def test_kerf_expands_machine_toolpath_and_gcode(self):
         common = dict(
             root_chord=200.0, root_thickness=20.0, tip_chord=150.0, tip_thickness=15.0,

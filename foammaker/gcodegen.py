@@ -964,8 +964,11 @@ def _prepare_foam_face_profiles(
 
 
 def prepare_display_profiles(root_chord, root_thickness, tip_chord, tip_thickness, foam_height, *, dat_path=None, naca_code=None, num_points=100, offset_x=0.0, offset_y=0.0, offset_z=0.0, offset_a=0.0, slider_separation=900.0, root_offset=150.0, foam_depth=600.0, washout=0.0, wing_type="Right", cut_mode=CUT_MODE_FULL, upper=None, lower=None):
-    """Nominal finished part at each foam face (geometric root/tip, no machine correction)."""
-    return _prepare_foam_face_profiles(
+    """Nominal finished part at each foam face.
+
+    For Left wing the root/tip places are swapped (to match carriage swap in G-code).
+    """
+    r, t = _prepare_foam_face_profiles(
         root_chord, root_thickness, tip_chord, tip_thickness, foam_height,
         dat_path=dat_path, naca_code=naca_code, num_points=num_points,
         offset_x=offset_x, offset_y=offset_y, offset_z=offset_z, offset_a=offset_a,
@@ -973,6 +976,9 @@ def prepare_display_profiles(root_chord, root_thickness, tip_chord, tip_thicknes
         washout=washout, wing_type=wing_type, cut_mode=cut_mode,
         upper=upper, lower=lower, kerf=0.0, machine_space=False,
     )
+    if wing_type == "Left":
+        r, t = t, r
+    return r, t
 
 
 def prepare_machine_carriage_profiles(root_chord, root_thickness, tip_chord, tip_thickness, foam_height, *, dat_path=None, naca_code=None, num_points=100, offset_x=0.0, offset_y=0.0, offset_z=0.0, offset_a=0.0, slider_separation=900.0, root_offset=150.0, foam_depth=600.0, washout=0.0, wing_type="Right", cut_mode=CUT_MODE_FULL, upper=None, lower=None, kerf=0.0):
@@ -1017,6 +1023,8 @@ def prepare_toolpath_profiles(root_chord, root_thickness, tip_chord, tip_thickne
         upper=upper, lower=lower, kerf=kerf,
     )
     tool_root, tool_tip = map_toolpath_to_foam_faces(machine_root, machine_tip, wing_type=wing_type)
+    if wing_type == "Left":
+        tool_root, tool_tip = tool_tip, tool_root
     if not align_to_workpiece:
         return tool_root, tool_tip
     work_root, work_tip = prepare_display_profiles(
@@ -1026,6 +1034,9 @@ def prepare_toolpath_profiles(root_chord, root_thickness, tip_chord, tip_thickne
         washout=washout, wing_type=wing_type, cut_mode=cut_mode,
         upper=upper, lower=lower,
     )
+    # Open upper/lower passes: vertical midline alignment would undo kerf offset.
+    if cut_mode in (CUT_MODE_UPPER, CUT_MODE_LOWER):
+        return tool_root, tool_tip
     return (
         _align_toolpath_to_workpiece(work_root, tool_root),
         _align_toolpath_to_workpiece(work_tip, tool_tip),

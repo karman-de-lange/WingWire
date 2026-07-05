@@ -10,8 +10,8 @@ from matplotlib.figure import Figure
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from PySide6 import QtWidgets, QtCore, QtGui
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
-                                   QHBoxLayout, QPushButton, QLabel, QLineEdit, QTextEdit, QFileDialog, QSplitter, QGroupBox, QFormLayout, QStyle, QTabWidget, QInputDialog, QScrollArea, QMessageBox, QCheckBox, QDockWidget, QToolButton, QComboBox, QSizePolicy)
-from PySide6.QtGui import QAction
+                                   QHBoxLayout, QLabel, QLineEdit, QTextEdit, QFileDialog, QSplitter, QGroupBox, QFormLayout, QStyle, QTabWidget, QInputDialog, QScrollArea, QMessageBox, QCheckBox, QDockWidget, QToolButton, QComboBox, QSizePolicy, QDoubleSpinBox, QSpinBox, QAbstractSpinBox)
+from PySide6.QtGui import QAction, QPalette, QColor
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QIcon, QPainter, QPixmap, QFont
 import numpy as np
@@ -32,18 +32,23 @@ class CollapsibleSection(QWidget):
         outer.setSpacing(0)
 
         header = QWidget()
-        header.setObjectName("section_header")
+        header.setAutoFillBackground(True)
+        hpal = header.palette()
+        hpal.setColor(QPalette.Window, QColor("#e8e8e8"))
+        header.setPalette(hpal)
+
         header_layout = QHBoxLayout(header)
         header_layout.setContentsMargins(4, 4, 4, 4)
         header_layout.setSpacing(4)
         self._toggle = QToolButton()
-        self._toggle.setObjectName("section_toggle")
         self._toggle.setArrowType(Qt.DownArrow if expanded else Qt.RightArrow)
         self._toggle.setFixedSize(16, 16)
         self._toggle.clicked.connect(self._on_toggle)
         header_layout.addWidget(self._toggle)
         self._title = QLabel(title)
-        self._title.setObjectName("section_title")
+        f = self._title.font()
+        f.setBold(True)
+        self._title.setFont(f)
         header_layout.addWidget(self._title)
         header_layout.addStretch()
         outer.addWidget(header)
@@ -115,17 +120,71 @@ class MainWindow(QMainWindow):
         layout.addWidget(widget_b, stretch=1)
         return row
 
+    def _double_spin(
+        self,
+        value: float,
+        *,
+        minimum: float = 0.0,
+        maximum: float = 10000.0,
+        step: float = 1.0,
+        decimals: int = 1,
+    ) -> QDoubleSpinBox:
+        spin = QDoubleSpinBox()
+        spin.setButtonSymbols(QAbstractSpinBox.UpDownArrows)
+        spin.setKeyboardTracking(False)
+        spin.setRange(minimum, maximum)
+        spin.setSingleStep(step)
+        spin.setDecimals(decimals)
+        spin.setValue(float(value))
+        spin.setMinimumHeight(22)
+        return spin
+
+    def _int_spin(
+        self,
+        value: int,
+        *,
+        minimum: int = 1,
+        maximum: int = 10000,
+        step: int = 1,
+    ) -> QSpinBox:
+        spin = QSpinBox()
+        spin.setButtonSymbols(QAbstractSpinBox.UpDownArrows)
+        spin.setKeyboardTracking(False)
+        spin.setRange(minimum, maximum)
+        spin.setSingleStep(step)
+        spin.setValue(int(value))
+        spin.setMinimumHeight(22)
+        return spin
+
+    @staticmethod
+    def _spin_value_str(spin) -> str:
+        if isinstance(spin, QSpinBox):
+            return str(spin.value())
+        return str(spin.value())
+
+    @staticmethod
+    def _set_spin_value(spin, text) -> None:
+        try:
+            if isinstance(spin, QSpinBox):
+                spin.setValue(int(float(text)))
+            else:
+                spin.setValue(float(text))
+        except (TypeError, ValueError):
+            pass
+
     def create_ui_tabs(self):
         self.dat_label = QLabel("Using Clark-Y (default)")
-        self.dat_label.setObjectName("hint_label")
         self.status_label = QLabel("Ready")
         self.status_label.hide()
         self.calc_view = QLabel()
         self.calc_view.setWordWrap(True)
-        self.calc_view.setObjectName("calc_label")
 
         panel = QWidget()
-        panel.setObjectName("options_panel")
+        panel.setAutoFillBackground(True)
+        ppal = panel.palette()
+        ppal.setColor(QPalette.Window, QColor("#f4f4f4"))
+        panel.setPalette(ppal)
+
         panel_layout = QVBoxLayout(panel)
         panel_layout.setContentsMargins(4, 4, 4, 4)
         panel_layout.setSpacing(2)
@@ -156,17 +215,18 @@ class MainWindow(QMainWindow):
         # --- Cutting ---
         cutting_section = CollapsibleSection("Cutting", expanded=True)
         cutting_form = self._compact_form()
-        self.feed_input = QLineEdit(str(config.DEFAULT_FEEDRATE))
+        self.feed_input = self._double_spin(config.DEFAULT_FEEDRATE, minimum=1.0, maximum=5000.0, step=10.0, decimals=0)
         cutting_form.addRow("Feedrate", self.feed_input)
-        self.wire_l_input = QLineEdit(str(config.DEFAULT_WIRE_LENGTH))
+        self.wire_l_input = self._double_spin(config.DEFAULT_WIRE_LENGTH, minimum=1.0, maximum=5000.0, step=10.0, decimals=0)
         cutting_form.addRow("Wire length", self.wire_l_input)
-        self.num_points_input = QLineEdit(str(config.DEFAULT_NUM_POINTS))
+        self.num_points_input = self._int_spin(config.DEFAULT_NUM_POINTS, minimum=10, maximum=500, step=10)
         cutting_form.addRow("Points", self.num_points_input)
-        self.kerf_input = QLineEdit(str(config.DEFAULT_KERF))
+        self.kerf_input = self._double_spin(config.DEFAULT_KERF, minimum=0.0, maximum=100.0, step=0.1, decimals=2)
         self.kerf_input.setToolTip("Width of material removed by the hot wire.")
         self.kerf_units = QComboBox()
         self.kerf_units.addItems(["mm", "inches"])
         self.kerf_units.setCurrentText(config.DEFAULT_KERF_UNITS)
+        self.kerf_units.setFixedWidth(72)
         kerf_row = QWidget()
         kerf_layout = QHBoxLayout(kerf_row)
         kerf_layout.setContentsMargins(0, 0, 0, 0)
@@ -195,15 +255,15 @@ class MainWindow(QMainWindow):
         # --- Wing ---
         wing_section = CollapsibleSection("Wing", expanded=True)
         wing_form = self._compact_form()
-        self.root_w_input = QLineEdit(str(config.DEFAULT_ROOT_CHORD))
-        self.tip_w_input = QLineEdit(str(config.DEFAULT_TIP_CHORD))
+        self.root_w_input = self._double_spin(config.DEFAULT_ROOT_CHORD, minimum=1.0, maximum=2000.0, step=5.0)
+        self.tip_w_input = self._double_spin(config.DEFAULT_TIP_CHORD, minimum=1.0, maximum=2000.0, step=5.0)
         wing_form.addRow("Chord (mm)", self._pair_row("Root", self.root_w_input, "Tip", self.tip_w_input))
-        self.root_h_input = QLineEdit(str(config.DEFAULT_ROOT_THICKNESS_CHANGE))
-        self.tip_h_input = QLineEdit(str(config.DEFAULT_TIP_THICKNESS_CHANGE))
+        self.root_h_input = self._double_spin(config.DEFAULT_ROOT_THICKNESS_CHANGE, minimum=-90.0, maximum=200.0, step=1.0)
+        self.tip_h_input = self._double_spin(config.DEFAULT_TIP_THICKNESS_CHANGE, minimum=-90.0, maximum=200.0, step=1.0)
         wing_form.addRow("Thickness %", self._pair_row("Root", self.root_h_input, "Tip", self.tip_h_input))
-        self.length_input = QLineEdit(str(config.DEFAULT_SPAN_LENGTH))
+        self.length_input = self._double_spin(config.DEFAULT_SPAN_LENGTH, minimum=1.0, maximum=5000.0, step=10.0)
         wing_form.addRow("Span", self.length_input)
-        self.washout_input = QLineEdit(str(config.DEFAULT_TIP_WASHOUT))
+        self.washout_input = self._double_spin(config.DEFAULT_TIP_WASHOUT, minimum=-45.0, maximum=45.0, step=0.5)
         wing_form.addRow("Washout °", self.washout_input)
         self.wing_type_combo = QComboBox()
         self.wing_type_combo.addItems(["Right", "Left"])
@@ -215,15 +275,15 @@ class MainWindow(QMainWindow):
         # --- Foam block ---
         foam_section = CollapsibleSection("Foam block", expanded=True)
         foam_form = self._compact_form()
-        self.foam_width_input = QLineEdit(str(config.DEFAULT_FOAM_WIDTH))
+        self.foam_width_input = self._double_spin(config.DEFAULT_FOAM_WIDTH, minimum=1.0, maximum=5000.0, step=5.0)
         foam_form.addRow("Width", self.foam_width_input)
-        self.foam_height_input = QLineEdit(str(config.DEFAULT_FOAM_HEIGHT))
+        self.foam_height_input = self._double_spin(config.DEFAULT_FOAM_HEIGHT, minimum=1.0, maximum=500.0, step=1.0)
         foam_form.addRow("Height", self.foam_height_input)
-        self.foam_depth_input = QLineEdit(str(config.DEFAULT_FOAM_DEPTH))
+        self.foam_depth_input = self._double_spin(config.DEFAULT_FOAM_DEPTH, minimum=1.0, maximum=5000.0, step=10.0)
         foam_form.addRow("Depth", self.foam_depth_input)
-        self.slider_separation_input = QLineEdit(str(config.DEFAULT_SLIDER_SEPARATION))
+        self.slider_separation_input = self._double_spin(config.DEFAULT_SLIDER_SEPARATION, minimum=1.0, maximum=5000.0, step=5.0)
         foam_form.addRow("Slider sep.", self.slider_separation_input)
-        self.root_offset_input = QLineEdit(str(config.DEFAULT_ROOT_OFFSET))
+        self.root_offset_input = self._double_spin(config.DEFAULT_ROOT_OFFSET, minimum=0.0, maximum=5000.0, step=5.0)
         foam_form.addRow("Root offset", self.root_offset_input)
         foam_section.body_layout().addLayout(foam_form)
         panel_layout.addWidget(foam_section)
@@ -231,11 +291,11 @@ class MainWindow(QMainWindow):
         # --- Offsets ---
         offsets_section = CollapsibleSection("Offsets", expanded=False)
         offsets_form = self._compact_form()
-        self.offset_x_input = QLineEdit(str(config.DEFAULT_OFFSET_X))
-        self.offset_y_input = QLineEdit(str(config.DEFAULT_OFFSET_Y))
+        self.offset_x_input = self._double_spin(config.DEFAULT_OFFSET_X, minimum=-500.0, maximum=500.0, step=1.0)
+        self.offset_y_input = self._double_spin(config.DEFAULT_OFFSET_Y, minimum=-500.0, maximum=500.0, step=1.0)
         offsets_form.addRow("Root X/Y", self._pair_row("X", self.offset_x_input, "Y", self.offset_y_input))
-        self.offset_z_input = QLineEdit(str(config.DEFAULT_OFFSET_Z))
-        self.offset_a_input = QLineEdit(str(config.DEFAULT_OFFSET_A))
+        self.offset_z_input = self._double_spin(config.DEFAULT_OFFSET_Z, minimum=-500.0, maximum=500.0, step=1.0)
+        self.offset_a_input = self._double_spin(config.DEFAULT_OFFSET_A, minimum=-500.0, maximum=500.0, step=1.0)
         offsets_form.addRow("Tip Z/A", self._pair_row("Z", self.offset_z_input, "A", self.offset_a_input))
         offsets_section.body_layout().addLayout(offsets_form)
         panel_layout.addWidget(offsets_section)
@@ -243,12 +303,10 @@ class MainWindow(QMainWindow):
         # --- Wing features ---
         features_section = CollapsibleSection("Wing features", expanded=False)
         holes_help = QLabel("Holes: span_mm, diameter [, chord%]")
-        holes_help.setObjectName("hint_label")
         self.lightning_holes_input = QTextEdit()
         self.lightning_holes_input.setPlaceholderText("25, 10\n50, 15, 40")
         self.lightning_holes_input.setFixedHeight(52)
         spars_help = QLabel("Spars: span%, chord% [, width]")
-        spars_help.setObjectName("hint_label")
         self.spars_input = QTextEdit()
         self.spars_input.setPlaceholderText("25, 25\n50, 25, 10")
         self.spars_input.setFixedHeight(52)
@@ -319,26 +377,16 @@ class MainWindow(QMainWindow):
 
     def setup_connections(self):
         # Connect parameter inputs to auto-generate
-        self.feed_input.textChanged.connect(self.debounce_on_airfoil)
-        self.root_w_input.textChanged.connect(self.debounce_on_airfoil)
-        self.root_h_input.textChanged.connect(self.debounce_on_airfoil)
-        self.tip_w_input.textChanged.connect(self.debounce_on_airfoil)
-        self.tip_h_input.textChanged.connect(self.debounce_on_airfoil)
-        self.length_input.textChanged.connect(self.debounce_on_airfoil)
-        self.wire_l_input.textChanged.connect(self.debounce_on_airfoil)
-        self.foam_width_input.textChanged.connect(self.debounce_on_airfoil)
-        self.foam_height_input.textChanged.connect(self.debounce_on_airfoil)
-        self.foam_depth_input.textChanged.connect(self.debounce_on_airfoil)
-        self.slider_separation_input.textChanged.connect(self.debounce_on_airfoil)
-        self.root_offset_input.textChanged.connect(self.debounce_on_airfoil)
-        self.num_points_input.textChanged.connect(self.debounce_on_airfoil)
-        self.kerf_input.textChanged.connect(self.debounce_on_airfoil)
+        for spin in (
+            self.feed_input, self.root_w_input, self.root_h_input, self.tip_w_input,
+            self.tip_h_input, self.length_input, self.wire_l_input, self.foam_width_input,
+            self.foam_height_input, self.foam_depth_input, self.slider_separation_input,
+            self.root_offset_input, self.num_points_input, self.kerf_input,
+            self.offset_x_input, self.offset_y_input, self.offset_z_input, self.offset_a_input,
+            self.washout_input,
+        ):
+            spin.valueChanged.connect(self.debounce_on_airfoil)
         self.kerf_units.currentTextChanged.connect(self.debounce_on_airfoil)
-        self.offset_x_input.textChanged.connect(self.debounce_on_airfoil)
-        self.offset_y_input.textChanged.connect(self.debounce_on_airfoil)
-        self.offset_z_input.textChanged.connect(self.debounce_on_airfoil)
-        self.offset_a_input.textChanged.connect(self.debounce_on_airfoil)
-        self.washout_input.textChanged.connect(self.debounce_on_airfoil)
         self.wing_type_combo.currentTextChanged.connect(self.on_airfoil)
         self.cut_mode_combo.currentTextChanged.connect(self.debounce_on_airfoil)
         self.lightning_holes_input.textChanged.connect(self.debounce_on_airfoil)
@@ -392,7 +440,6 @@ class MainWindow(QMainWindow):
         self.params_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         self.params_scroll.setFrameShape(QScrollArea.NoFrame)
         self.params_dock = QDockWidget("Cutting Options", self)
-        self.params_dock.setObjectName("params_dock")
         self.params_dock.setWidget(self.params_scroll)
         self.params_dock.setMinimumWidth(240)
         # No hard maximum so on large screens or when user wants the plots can have even more room.
@@ -403,7 +450,6 @@ class MainWindow(QMainWindow):
         self.left_widget.addTab(self.gcode_view, "G-code")
         self.left_widget.addTab(self.simulation_view, "Simulation")
         self.gcode_dock = QDockWidget("G-code / Simulation", self)
-        self.gcode_dock.setObjectName("gcode_dock")
         self.gcode_dock.setWidget(self.left_widget)
         self.addDockWidget(Qt.BottomDockWidgetArea, self.gcode_dock)
         self.gcode_dock.hide()
@@ -626,113 +672,51 @@ class MainWindow(QMainWindow):
         )
 
     def _params(self):
-        try:
-            feed = float(self.feed_input.text())
-            if feed <= 0:
-                raise ValueError("Feedrate must be positive")
-        except Exception:
+        feed = self.feed_input.value()
+        if feed <= 0:
             feed = config.FALLBACK_FEED
-        try:
-            root_w = float(self.root_w_input.text())
-            if root_w <= 0:
-                raise ValueError("Root chord must be positive")
-        except Exception:
+        root_w = self.root_w_input.value()
+        if root_w <= 0:
             root_w = config.FALLBACK_ROOT_CHORD
-        try:
-            root_h_percent = float(self.root_h_input.text())
-        except Exception:
-            root_h_percent = config.FALLBACK_ROOT_THICKNESS_CHANGE
-        try:
-            tip_w = float(self.tip_w_input.text())
-            if tip_w <= 0:
-                raise ValueError("Tip chord must be positive")
-        except Exception:
+        root_h_percent = self.root_h_input.value()
+        tip_w = self.tip_w_input.value()
+        if tip_w <= 0:
             tip_w = config.FALLBACK_TIP_CHORD
-        try:
-            tip_h_percent = float(self.tip_h_input.text())
-        except Exception:
-            tip_h_percent = config.FALLBACK_TIP_THICKNESS_CHANGE
-        # Thickness percentages are returned as is
-        try:
-            length = float(self.length_input.text())
-            if length <= 0:
-                raise ValueError("Span length must be positive")
-        except Exception:
+        tip_h_percent = self.tip_h_input.value()
+        length = self.length_input.value()
+        if length <= 0:
             length = config.FALLBACK_SPAN_LENGTH
-        try:
-            wire_l = float(self.wire_l_input.text())
-            if wire_l <= 0:
-                raise ValueError("Wire length must be positive")
-        except Exception:
+        wire_l = self.wire_l_input.value()
+        if wire_l <= 0:
             wire_l = config.FALLBACK_WIRE_LENGTH
-        try:
-            foam_width = float(self.foam_width_input.text())
-            if foam_width <= 0:
-                raise ValueError("Foam width must be positive")
-        except Exception:
+        foam_width = self.foam_width_input.value()
+        if foam_width <= 0:
             foam_width = config.FALLBACK_FOAM_WIDTH
-        try:
-            foam_height = float(self.foam_height_input.text())
-            if foam_height <= 0:
-                raise ValueError("Foam height must be positive")
-        except Exception:
+        foam_height = self.foam_height_input.value()
+        if foam_height <= 0:
             foam_height = config.FALLBACK_FOAM_HEIGHT
         foam_thickness = foam_height
-        try:
-            foam_depth = float(self.foam_depth_input.text())
-            if foam_depth <= 0:
-                raise ValueError("Foam depth must be positive")
-        except Exception:
+        foam_depth = self.foam_depth_input.value()
+        if foam_depth <= 0:
             foam_depth = config.FALLBACK_FOAM_DEPTH
-        try:
-            slider_separation = float(self.slider_separation_input.text())
-            if slider_separation <= 0:
-                raise ValueError("Slider separation must be positive")
-        except Exception:
+        slider_separation = self.slider_separation_input.value()
+        if slider_separation <= 0:
             slider_separation = config.FALLBACK_SLIDER_SEPARATION
-        try:
-            root_offset = float(self.root_offset_input.text())
-            if root_offset < 0:
-                raise ValueError("Root offset must be non-negative")
-        except Exception:
+        root_offset = self.root_offset_input.value()
+        if root_offset < 0:
             root_offset = config.FALLBACK_ROOT_OFFSET
-        try:
-            num_points = int(self.num_points_input.text())
-            if num_points <= 0:
-                raise ValueError("Number of points must be positive")
-        except Exception:
+        num_points = self.num_points_input.value()
+        if num_points <= 0:
             num_points = config.FALLBACK_NUM_POINTS
-        try:
-            offset_x = float(self.offset_x_input.text())
-        except Exception:
-            offset_x = config.FALLBACK_OFFSET_X
-        try:
-            offset_y = float(self.offset_y_input.text())
-        except Exception:
-            offset_y = config.FALLBACK_OFFSET_Y
-        try:
-            offset_z = float(self.offset_z_input.text())
-        except Exception:
-            offset_z = config.FALLBACK_OFFSET_Z
-        try:
-            offset_a = float(self.offset_a_input.text())
-        except Exception:
-            offset_a = config.FALLBACK_OFFSET_A
-        try:
-            washout = float(self.washout_input.text())
-        except Exception:
-            washout = config.FALLBACK_TIP_WASHOUT
+        offset_x = self.offset_x_input.value()
+        offset_y = self.offset_y_input.value()
+        offset_z = self.offset_z_input.value()
+        offset_a = self.offset_a_input.value()
+        washout = self.washout_input.value()
         if self.kerf_enable.isChecked():
-            try:
-                kerf = float(self.kerf_input.text())
-                if kerf < 0:
-                    raise ValueError("Kerf must be non-negative")
-                if self.kerf_units.currentText() == "inches":
-                    kerf *= 25.4
-                if kerf > 10.0:
-                    raise ValueError("Kerf too large (>10mm)")
-            except Exception:
-                kerf = config.FALLBACK_KERF
+            kerf = max(0.0, self.kerf_input.value())
+            if self.kerf_units.currentText() == "inches":
+                kerf *= 25.4
         else:
             kerf = 0.0
         wing_type = self.wing_type_combo.currentText()
@@ -1000,10 +984,18 @@ class MainWindow(QMainWindow):
                 cy = 0
                 tip_points = [(cx + (x - cx) * math.cos(theta) - (y - cy) * math.sin(theta),
                                cy + (x - cx) * math.sin(theta) + (y - cy) * math.cos(theta)) for x, y in tip_points]
+
+            # For Left wing: swap root and tip places (profiles + in 3D)
+            if wing_type == "Left":
+                root_points, tip_points = tip_points, root_points
+                root_chord, tip_chord = tip_chord, root_chord
+
             if not root_points or not tip_points:
                 QMessageBox.warning(self, "Visualization Error", "No valid airfoil points to visualize")
                 return
             profile_name = f"NACA {naca_code}" if naca_code else (Path(self.selected_dat).stem if self.selected_dat else "Clark-Y")
+            if wing_type == "Left":
+                profile_name = f"{profile_name} (Left)"
             self.plotter.plot_3d_wing_surface(root_points, tip_points, root_chord, tip_chord, length, profile_name)
             self.status_label.setText("3D wing visualization opened")
         except Exception as e:
@@ -1016,27 +1008,27 @@ class MainWindow(QMainWindow):
                 "airfoil_type": self.airfoil_type.currentText(),
                 "naca_code": self.naca_input.text(),
                 "selected_dat": self.selected_dat or "",
-                "feedrate": self.feed_input.text(),
-                "wire_length": self.wire_l_input.text(),
-                "root_chord": self.root_w_input.text(),
-                "tip_chord": self.tip_w_input.text(),
-                "root_thickness_change": self.root_h_input.text(),
-                "tip_thickness_change": self.tip_h_input.text(),
-                "span_length": self.length_input.text(),
-                "num_points": self.num_points_input.text(),
-                "foam_width": self.foam_width_input.text(),
-                "foam_height": self.foam_height_input.text(),
-                "foam_depth": self.foam_depth_input.text(),
-                "offset_x": self.offset_x_input.text(),
-                "offset_y": self.offset_y_input.text(),
-                "offset_z": self.offset_z_input.text(),
-                "offset_a": self.offset_a_input.text(),
-                "kerf": self.kerf_input.text(),
+                "feedrate": self._spin_value_str(self.feed_input),
+                "wire_length": self._spin_value_str(self.wire_l_input),
+                "root_chord": self._spin_value_str(self.root_w_input),
+                "tip_chord": self._spin_value_str(self.tip_w_input),
+                "root_thickness_change": self._spin_value_str(self.root_h_input),
+                "tip_thickness_change": self._spin_value_str(self.tip_h_input),
+                "span_length": self._spin_value_str(self.length_input),
+                "num_points": self._spin_value_str(self.num_points_input),
+                "foam_width": self._spin_value_str(self.foam_width_input),
+                "foam_height": self._spin_value_str(self.foam_height_input),
+                "foam_depth": self._spin_value_str(self.foam_depth_input),
+                "offset_x": self._spin_value_str(self.offset_x_input),
+                "offset_y": self._spin_value_str(self.offset_y_input),
+                "offset_z": self._spin_value_str(self.offset_z_input),
+                "offset_a": self._spin_value_str(self.offset_a_input),
+                "kerf": self._spin_value_str(self.kerf_input),
                 "kerf_units": self.kerf_units.currentText(),
                 "kerf_enable": self.kerf_enable.isChecked(),
-                "slider_separation": self.slider_separation_input.text(),
-                "root_offset": self.root_offset_input.text(),
-                "washout": self.washout_input.text(),
+                "slider_separation": self._spin_value_str(self.slider_separation_input),
+                "root_offset": self._spin_value_str(self.root_offset_input),
+                "washout": self._spin_value_str(self.washout_input),
                 "wing_type": self.wing_type_combo.currentText(),
                 "cut_mode": self.cut_mode_combo.currentText(),
                 "lightning_holes": self.lightning_holes_input.toPlainText(),
@@ -1056,33 +1048,31 @@ class MainWindow(QMainWindow):
             self.airfoil_type.setCurrentText(settings.get("airfoil_type", "File-based"))
             self.naca_input.setText(settings.get("naca_code", config.DEFAULT_NACA_CODE))
             self.selected_dat = settings.get("selected_dat", config.DEFAULT_DAT_FILE)
-            self.feed_input.setText(settings.get("feedrate", str(config.DEFAULT_FEEDRATE)))
-            self.wire_l_input.setText(settings.get("wire_length", str(config.DEFAULT_WIRE_LENGTH)))
-            self.root_w_input.setText(settings.get("root_chord", str(config.DEFAULT_ROOT_CHORD)))
-            self.tip_w_input.setText(settings.get("tip_chord", str(config.DEFAULT_TIP_CHORD)))
-            self.root_h_input.setText(settings.get("root_thickness_change", str(config.DEFAULT_ROOT_THICKNESS_CHANGE)))
-            self.tip_h_input.setText(settings.get("tip_thickness_change", str(config.DEFAULT_TIP_THICKNESS_CHANGE)))
-            self.length_input.setText(settings.get("span_length", str(config.DEFAULT_SPAN_LENGTH)))
-            self.num_points_input.setText(settings.get("num_points", str(config.DEFAULT_NUM_POINTS)))
-            self.foam_width_input.setText(settings.get("foam_width", str(config.DEFAULT_FOAM_WIDTH)))
-            self.foam_height_input.setText(settings.get("foam_height", str(config.DEFAULT_FOAM_HEIGHT)))
-            self.foam_depth_input.setText(settings.get("foam_depth", str(config.DEFAULT_FOAM_DEPTH)))
-            self.offset_x_input.setText(settings.get("offset_x", str(config.DEFAULT_OFFSET_X)))
-            self.offset_y_input.setText(settings.get("offset_y", str(config.DEFAULT_OFFSET_Y)))
-            self.offset_z_input.setText(settings.get("offset_z", str(config.DEFAULT_OFFSET_Z)))
-            self.offset_a_input.setText(settings.get("offset_a", str(config.DEFAULT_OFFSET_A)))
-            self.kerf_input.setText(settings.get("kerf", str(config.DEFAULT_KERF)))
+            self._set_spin_value(self.feed_input, settings.get("feedrate", str(config.DEFAULT_FEEDRATE)))
+            self._set_spin_value(self.wire_l_input, settings.get("wire_length", str(config.DEFAULT_WIRE_LENGTH)))
+            self._set_spin_value(self.root_w_input, settings.get("root_chord", str(config.DEFAULT_ROOT_CHORD)))
+            self._set_spin_value(self.tip_w_input, settings.get("tip_chord", str(config.DEFAULT_TIP_CHORD)))
+            self._set_spin_value(self.root_h_input, settings.get("root_thickness_change", str(config.DEFAULT_ROOT_THICKNESS_CHANGE)))
+            self._set_spin_value(self.tip_h_input, settings.get("tip_thickness_change", str(config.DEFAULT_TIP_THICKNESS_CHANGE)))
+            self._set_spin_value(self.length_input, settings.get("span_length", str(config.DEFAULT_SPAN_LENGTH)))
+            self._set_spin_value(self.num_points_input, settings.get("num_points", str(config.DEFAULT_NUM_POINTS)))
+            self._set_spin_value(self.foam_width_input, settings.get("foam_width", str(config.DEFAULT_FOAM_WIDTH)))
+            self._set_spin_value(self.foam_height_input, settings.get("foam_height", str(config.DEFAULT_FOAM_HEIGHT)))
+            self._set_spin_value(self.foam_depth_input, settings.get("foam_depth", str(config.DEFAULT_FOAM_DEPTH)))
+            self._set_spin_value(self.offset_x_input, settings.get("offset_x", str(config.DEFAULT_OFFSET_X)))
+            self._set_spin_value(self.offset_y_input, settings.get("offset_y", str(config.DEFAULT_OFFSET_Y)))
+            self._set_spin_value(self.offset_z_input, settings.get("offset_z", str(config.DEFAULT_OFFSET_Z)))
+            self._set_spin_value(self.offset_a_input, settings.get("offset_a", str(config.DEFAULT_OFFSET_A)))
+            self._set_spin_value(self.kerf_input, settings.get("kerf", str(config.DEFAULT_KERF)))
             self.kerf_units.setCurrentText(settings.get("kerf_units", config.DEFAULT_KERF_UNITS))
             self.kerf_enable.setChecked(settings.get("kerf_enable", True))
-            self.slider_separation_input.setText(settings.get("slider_separation", str(config.DEFAULT_SLIDER_SEPARATION)))
-            self.root_offset_input.setText(settings.get("root_offset", str(config.DEFAULT_ROOT_OFFSET)))
-            self.washout_input.setText(settings.get("washout", str(config.DEFAULT_TIP_WASHOUT)))
+            self._set_spin_value(self.slider_separation_input, settings.get("slider_separation", str(config.DEFAULT_SLIDER_SEPARATION)))
+            self._set_spin_value(self.root_offset_input, settings.get("root_offset", str(config.DEFAULT_ROOT_OFFSET)))
+            self._set_spin_value(self.washout_input, settings.get("washout", str(config.DEFAULT_TIP_WASHOUT)))
             self.wing_type_combo.setCurrentText(settings.get("wing_type", config.DEFAULT_WING_TYPE))
             self.cut_mode_combo.setCurrentText(settings.get("cut_mode", config.DEFAULT_CUT_MODE))
             self.lightning_holes_input.setPlainText(settings.get("lightning_holes", ""))
             self.spars_input.setPlainText(settings.get("spars", ""))
-            self.slider_separation_input.setText(settings.get("slider_separation", str(config.DEFAULT_SLIDER_SEPARATION)))
-            self.root_offset_input.setText(settings.get("root_offset", str(config.DEFAULT_ROOT_OFFSET)))
             # Update airfoil type to refresh UI
             self.on_airfoil_type_changed(self.airfoil_type.currentText())
             # Load current project if exists
@@ -1105,24 +1095,24 @@ class MainWindow(QMainWindow):
             self.airfoil_type.setCurrentText(settings.get("airfoil_type", "File-based"))
             self.naca_input.setText(settings.get("naca_code", config.DEFAULT_NACA_CODE))
             self.selected_dat = settings.get("selected_dat", config.DEFAULT_DAT_FILE)
-            self.feed_input.setText(settings.get("feedrate", str(config.DEFAULT_FEEDRATE)))
-            self.wire_l_input.setText(settings.get("wire_length", str(config.DEFAULT_WIRE_LENGTH)))
-            self.root_w_input.setText(settings.get("root_chord", str(config.DEFAULT_ROOT_CHORD)))
-            self.tip_w_input.setText(settings.get("tip_chord", str(config.DEFAULT_TIP_CHORD)))
-            self.root_h_input.setText(settings.get("root_thickness_change", str(config.DEFAULT_ROOT_THICKNESS_CHANGE)))
-            self.tip_h_input.setText(settings.get("tip_thickness_change", str(config.DEFAULT_TIP_THICKNESS_CHANGE)))
-            self.length_input.setText(settings.get("span_length", str(config.DEFAULT_SPAN_LENGTH)))
-            self.num_points_input.setText(settings.get("num_points", str(config.DEFAULT_NUM_POINTS)))
-            self.foam_width_input.setText(settings.get("foam_width", str(config.DEFAULT_FOAM_WIDTH)))
-            self.foam_height_input.setText(settings.get("foam_height", str(config.DEFAULT_FOAM_HEIGHT)))
-            self.foam_depth_input.setText(settings.get("foam_depth", str(config.DEFAULT_FOAM_DEPTH)))
-            self.offset_x_input.setText(settings.get("offset_x", str(config.DEFAULT_OFFSET_X)))
-            self.offset_y_input.setText(settings.get("offset_y", str(config.DEFAULT_OFFSET_Y)))
-            self.offset_z_input.setText(settings.get("offset_z", str(config.DEFAULT_OFFSET_Z)))
-            self.offset_a_input.setText(settings.get("offset_a", str(config.DEFAULT_OFFSET_A)))
-            self.slider_separation_input.setText(settings.get("slider_separation", str(config.DEFAULT_SLIDER_SEPARATION)))
-            self.root_offset_input.setText(settings.get("root_offset", str(config.DEFAULT_ROOT_OFFSET)))
-            self.washout_input.setText(settings.get("washout", str(config.DEFAULT_TIP_WASHOUT)))
+            self._set_spin_value(self.feed_input, settings.get("feedrate", str(config.DEFAULT_FEEDRATE)))
+            self._set_spin_value(self.wire_l_input, settings.get("wire_length", str(config.DEFAULT_WIRE_LENGTH)))
+            self._set_spin_value(self.root_w_input, settings.get("root_chord", str(config.DEFAULT_ROOT_CHORD)))
+            self._set_spin_value(self.tip_w_input, settings.get("tip_chord", str(config.DEFAULT_TIP_CHORD)))
+            self._set_spin_value(self.root_h_input, settings.get("root_thickness_change", str(config.DEFAULT_ROOT_THICKNESS_CHANGE)))
+            self._set_spin_value(self.tip_h_input, settings.get("tip_thickness_change", str(config.DEFAULT_TIP_THICKNESS_CHANGE)))
+            self._set_spin_value(self.length_input, settings.get("span_length", str(config.DEFAULT_SPAN_LENGTH)))
+            self._set_spin_value(self.num_points_input, settings.get("num_points", str(config.DEFAULT_NUM_POINTS)))
+            self._set_spin_value(self.foam_width_input, settings.get("foam_width", str(config.DEFAULT_FOAM_WIDTH)))
+            self._set_spin_value(self.foam_height_input, settings.get("foam_height", str(config.DEFAULT_FOAM_HEIGHT)))
+            self._set_spin_value(self.foam_depth_input, settings.get("foam_depth", str(config.DEFAULT_FOAM_DEPTH)))
+            self._set_spin_value(self.offset_x_input, settings.get("offset_x", str(config.DEFAULT_OFFSET_X)))
+            self._set_spin_value(self.offset_y_input, settings.get("offset_y", str(config.DEFAULT_OFFSET_Y)))
+            self._set_spin_value(self.offset_z_input, settings.get("offset_z", str(config.DEFAULT_OFFSET_Z)))
+            self._set_spin_value(self.offset_a_input, settings.get("offset_a", str(config.DEFAULT_OFFSET_A)))
+            self._set_spin_value(self.slider_separation_input, settings.get("slider_separation", str(config.DEFAULT_SLIDER_SEPARATION)))
+            self._set_spin_value(self.root_offset_input, settings.get("root_offset", str(config.DEFAULT_ROOT_OFFSET)))
+            self._set_spin_value(self.washout_input, settings.get("washout", str(config.DEFAULT_TIP_WASHOUT)))
             self.wing_type_combo.setCurrentText(settings.get("wing_type", config.DEFAULT_WING_TYPE))
             self.current_project_path = settings.get("current_project_path") or None
             # Update airfoil type to refresh UI
@@ -1156,27 +1146,27 @@ class MainWindow(QMainWindow):
                 "airfoil_type": self.airfoil_type.currentText(),
                 "naca_code": self.naca_input.text(),
                 "selected_dat": self.selected_dat or "",
-                "feedrate": self.feed_input.text(),
-                "wire_length": self.wire_l_input.text(),
-                "root_chord": self.root_w_input.text(),
-                "tip_chord": self.tip_w_input.text(),
-                "root_thickness_change": self.root_h_input.text(),
-                "tip_thickness_change": self.tip_h_input.text(),
-                "span_length": self.length_input.text(),
-                "num_points": self.num_points_input.text(),
-                "foam_width": self.foam_width_input.text(),
-                "foam_height": self.foam_height_input.text(),
-                "foam_depth": self.foam_depth_input.text(),
-                "offset_x": self.offset_x_input.text(),
-                "offset_y": self.offset_y_input.text(),
-                "offset_z": self.offset_z_input.text(),
-                "offset_a": self.offset_a_input.text(),
-                "kerf": self.kerf_input.text(),
+                "feedrate": self._spin_value_str(self.feed_input),
+                "wire_length": self._spin_value_str(self.wire_l_input),
+                "root_chord": self._spin_value_str(self.root_w_input),
+                "tip_chord": self._spin_value_str(self.tip_w_input),
+                "root_thickness_change": self._spin_value_str(self.root_h_input),
+                "tip_thickness_change": self._spin_value_str(self.tip_h_input),
+                "span_length": self._spin_value_str(self.length_input),
+                "num_points": self._spin_value_str(self.num_points_input),
+                "foam_width": self._spin_value_str(self.foam_width_input),
+                "foam_height": self._spin_value_str(self.foam_height_input),
+                "foam_depth": self._spin_value_str(self.foam_depth_input),
+                "offset_x": self._spin_value_str(self.offset_x_input),
+                "offset_y": self._spin_value_str(self.offset_y_input),
+                "offset_z": self._spin_value_str(self.offset_z_input),
+                "offset_a": self._spin_value_str(self.offset_a_input),
+                "kerf": self._spin_value_str(self.kerf_input),
                 "kerf_units": self.kerf_units.currentText(),
                 "kerf_enable": self.kerf_enable.isChecked(),
-                "slider_separation": self.slider_separation_input.text(),
-                "root_offset": self.root_offset_input.text(),
-                "washout": self.washout_input.text(),
+                "slider_separation": self._spin_value_str(self.slider_separation_input),
+                "root_offset": self._spin_value_str(self.root_offset_input),
+                "washout": self._spin_value_str(self.washout_input),
                 "wing_type": self.wing_type_combo.currentText(),
                 "cut_mode": self.cut_mode_combo.currentText(),
                 "lightning_holes": self.lightning_holes_input.toPlainText(),
@@ -1199,27 +1189,27 @@ class MainWindow(QMainWindow):
                 "airfoil_type": self.airfoil_type.currentText(),
                 "naca_code": self.naca_input.text(),
                 "selected_dat": self.selected_dat or "",
-                "feedrate": self.feed_input.text(),
-                "wire_length": self.wire_l_input.text(),
-                "root_chord": self.root_w_input.text(),
-                "tip_chord": self.tip_w_input.text(),
-                "root_thickness_change": self.root_h_input.text(),
-                "tip_thickness_change": self.tip_h_input.text(),
-                "span_length": self.length_input.text(),
-                "num_points": self.num_points_input.text(),
-                "foam_width": self.foam_width_input.text(),
-                "foam_height": self.foam_height_input.text(),
-                "foam_depth": self.foam_depth_input.text(),
-                "offset_x": self.offset_x_input.text(),
-                "offset_y": self.offset_y_input.text(),
-                "offset_z": self.offset_z_input.text(),
-                "offset_a": self.offset_a_input.text(),
-                "kerf": self.kerf_input.text(),
+                "feedrate": self._spin_value_str(self.feed_input),
+                "wire_length": self._spin_value_str(self.wire_l_input),
+                "root_chord": self._spin_value_str(self.root_w_input),
+                "tip_chord": self._spin_value_str(self.tip_w_input),
+                "root_thickness_change": self._spin_value_str(self.root_h_input),
+                "tip_thickness_change": self._spin_value_str(self.tip_h_input),
+                "span_length": self._spin_value_str(self.length_input),
+                "num_points": self._spin_value_str(self.num_points_input),
+                "foam_width": self._spin_value_str(self.foam_width_input),
+                "foam_height": self._spin_value_str(self.foam_height_input),
+                "foam_depth": self._spin_value_str(self.foam_depth_input),
+                "offset_x": self._spin_value_str(self.offset_x_input),
+                "offset_y": self._spin_value_str(self.offset_y_input),
+                "offset_z": self._spin_value_str(self.offset_z_input),
+                "offset_a": self._spin_value_str(self.offset_a_input),
+                "kerf": self._spin_value_str(self.kerf_input),
                 "kerf_units": self.kerf_units.currentText(),
                 "kerf_enable": self.kerf_enable.isChecked(),
-                "slider_separation": self.slider_separation_input.text(),
-                "root_offset": self.root_offset_input.text(),
-                "washout": self.washout_input.text(),
+                "slider_separation": self._spin_value_str(self.slider_separation_input),
+                "root_offset": self._spin_value_str(self.root_offset_input),
+                "washout": self._spin_value_str(self.washout_input),
                 "wing_type": self.wing_type_combo.currentText(),
                 "cut_mode": self.cut_mode_combo.currentText(),
                 "lightning_holes": self.lightning_holes_input.toPlainText(),
@@ -1249,31 +1239,31 @@ class MainWindow(QMainWindow):
                 self.selected_dat = config.DEFAULT_DAT_FILE
                 self.file_input.setText(config.DEFAULT_DAT_FILE)
                 self.dat_label.setText(f"Using: {config.DEFAULT_DAT_FILE} (default)")
-            self.feed_input.setText(settings.get("feedrate", str(config.DEFAULT_FEEDRATE)))
-            self.wire_l_input.setText(settings.get("wire_length", str(config.DEFAULT_WIRE_LENGTH)))
-            self.root_w_input.setText(settings.get("root_chord", str(config.DEFAULT_ROOT_CHORD)))
-            self.tip_w_input.setText(settings.get("tip_chord", str(config.DEFAULT_TIP_CHORD)))
-            self.root_h_input.setText(settings.get("root_thickness_change", str(config.DEFAULT_ROOT_THICKNESS_CHANGE)))
-            self.tip_h_input.setText(settings.get("tip_thickness_change", str(config.DEFAULT_TIP_THICKNESS_CHANGE)))
-            self.length_input.setText(settings.get("span_length", str(config.DEFAULT_SPAN_LENGTH)))
-            self.num_points_input.setText(settings.get("num_points", str(config.DEFAULT_NUM_POINTS)))
-            self.foam_width_input.setText(settings.get("foam_width", str(config.DEFAULT_FOAM_WIDTH)))
-            self.foam_height_input.setText(settings.get("foam_height", str(config.DEFAULT_FOAM_HEIGHT)))
-            self.foam_depth_input.setText(settings.get("foam_depth", str(config.DEFAULT_FOAM_DEPTH)))
-            self.offset_x_input.setText(settings.get("offset_x", str(config.DEFAULT_OFFSET_X)))
-            self.offset_y_input.setText(settings.get("offset_y", str(config.DEFAULT_OFFSET_Y)))
-            self.offset_z_input.setText(settings.get("offset_z", str(config.DEFAULT_OFFSET_Z)))
-            self.offset_a_input.setText(settings.get("offset_a", str(config.DEFAULT_OFFSET_A)))
-            self.kerf_input.setText(settings.get("kerf", str(config.DEFAULT_KERF)))
+            self._set_spin_value(self.feed_input, settings.get("feedrate", str(config.DEFAULT_FEEDRATE)))
+            self._set_spin_value(self.wire_l_input, settings.get("wire_length", str(config.DEFAULT_WIRE_LENGTH)))
+            self._set_spin_value(self.root_w_input, settings.get("root_chord", str(config.DEFAULT_ROOT_CHORD)))
+            self._set_spin_value(self.tip_w_input, settings.get("tip_chord", str(config.DEFAULT_TIP_CHORD)))
+            self._set_spin_value(self.root_h_input, settings.get("root_thickness_change", str(config.DEFAULT_ROOT_THICKNESS_CHANGE)))
+            self._set_spin_value(self.tip_h_input, settings.get("tip_thickness_change", str(config.DEFAULT_TIP_THICKNESS_CHANGE)))
+            self._set_spin_value(self.length_input, settings.get("span_length", str(config.DEFAULT_SPAN_LENGTH)))
+            self._set_spin_value(self.num_points_input, settings.get("num_points", str(config.DEFAULT_NUM_POINTS)))
+            self._set_spin_value(self.foam_width_input, settings.get("foam_width", str(config.DEFAULT_FOAM_WIDTH)))
+            self._set_spin_value(self.foam_height_input, settings.get("foam_height", str(config.DEFAULT_FOAM_HEIGHT)))
+            self._set_spin_value(self.foam_depth_input, settings.get("foam_depth", str(config.DEFAULT_FOAM_DEPTH)))
+            self._set_spin_value(self.offset_x_input, settings.get("offset_x", str(config.DEFAULT_OFFSET_X)))
+            self._set_spin_value(self.offset_y_input, settings.get("offset_y", str(config.DEFAULT_OFFSET_Y)))
+            self._set_spin_value(self.offset_z_input, settings.get("offset_z", str(config.DEFAULT_OFFSET_Z)))
+            self._set_spin_value(self.offset_a_input, settings.get("offset_a", str(config.DEFAULT_OFFSET_A)))
+            self._set_spin_value(self.kerf_input, settings.get("kerf", str(config.DEFAULT_KERF)))
             self.kerf_units.setCurrentText(settings.get("kerf_units", config.DEFAULT_KERF_UNITS))
             self.kerf_enable.setChecked(settings.get("kerf_enable", True))
-            self.washout_input.setText(settings.get("washout", str(config.DEFAULT_TIP_WASHOUT)))
+            self._set_spin_value(self.washout_input, settings.get("washout", str(config.DEFAULT_TIP_WASHOUT)))
             self.wing_type_combo.setCurrentText(settings.get("wing_type", config.DEFAULT_WING_TYPE))
             self.cut_mode_combo.setCurrentText(settings.get("cut_mode", config.DEFAULT_CUT_MODE))
             self.lightning_holes_input.setPlainText(settings.get("lightning_holes", ""))
             self.spars_input.setPlainText(settings.get("spars", ""))
-            self.slider_separation_input.setText(settings.get("slider_separation", str(config.DEFAULT_SLIDER_SEPARATION)))
-            self.root_offset_input.setText(settings.get("root_offset", str(config.DEFAULT_ROOT_OFFSET)))
+            self._set_spin_value(self.slider_separation_input, settings.get("slider_separation", str(config.DEFAULT_SLIDER_SEPARATION)))
+            self._set_spin_value(self.root_offset_input, settings.get("root_offset", str(config.DEFAULT_ROOT_OFFSET)))
             # Update airfoil type and regenerate
             self.on_airfoil_type_changed(self.airfoil_type.currentText())
             self.status_label.setText(f"Project loaded from {project_name}")
@@ -1297,12 +1287,12 @@ class MainWindow(QMainWindow):
         layout = QVBoxLayout(dialog)
 
         feed_label = QLabel(f"Feedrate (mm/min):")
-        feed_input = QLineEdit(str(self.feed_input.text()))
+        feed_input = QLineEdit(str(self.feed_input.value()))
         layout.addWidget(feed_label)
         layout.addWidget(feed_input)
 
         kerf_label = QLabel("Kerf Width (mm):")
-        kerf_input = QLineEdit(str(self.kerf_input.text()))
+        kerf_input = QLineEdit(str(self.kerf_input.value()))
         layout.addWidget(kerf_label)
         layout.addWidget(kerf_input)
         
@@ -1397,10 +1387,10 @@ class MainWindow(QMainWindow):
 
 def main():
     app = QApplication(sys.argv)
+
+    # Force light appearance (removes macOS dark mode / dark theme)
     app.setStyle("Fusion")
 
-    # Force a light theme palette to prevent white-on-white text on macOS / Fusion
-    from PySide6.QtGui import QPalette, QColor
     pal = QPalette()
     pal.setColor(QPalette.Window, QColor("#f4f4f4"))
     pal.setColor(QPalette.WindowText, QColor("#1a1a1a"))
@@ -1416,128 +1406,13 @@ def main():
     pal.setColor(QPalette.HighlightedText, QColor("#ffffff"))
     app.setPalette(pal)
 
-    # Professional styling
-    qss = """
-    QWidget#options_panel {
-        background-color: #ececec;
-    }
-    QWidget#options_panel QLabel,
-    QScrollArea QLabel,
-    QDockWidget QLabel {
-        color: #1a1a1a;
-    }
-    QWidget#section_header {
-        background-color: #d8d8d8;
-        border-top: 1px solid #b8b8b8;
-    }
-    QLabel#section_title {
-        font-weight: bold;
-        color: #1a1a1a;
-    }
-    QToolButton#section_toggle {
-        border: none;
-        background: transparent;
-    }
-    QLabel#hint_label {
-        color: #555;
-        font-size: 11px;
-    }
-    QLabel#calc_label {
-        font-size: 11px;
-        color: #333;
-    }
-    QGroupBox {
-        font-size: 12px;
-        font-weight: bold;
-        border: 1px solid #c0c0c0;
-        border-radius: 5px;
-        margin-top: 0.5em;
-        padding-top: 0.5em;
-    }
-    QGroupBox::title {
-        subcontrol-origin: margin;
-        left: 10px;
-        padding: 0 5px 0 5px;
-        color: #333;
-    }
-    QLineEdit {
-        padding: 2px 4px;
-        border: 1px solid #b0b0b0;
-        border-radius: 2px;
-        background: white;
-        color: #1a1a1a;
-        min-height: 20px;
-    }
-    QLineEdit:focus {
-        border: 1px solid #2d7dd2;
-        background: #ffffff;
-        color: #000000;
-    }
-    QLineEdit:disabled {
-        color: #888888;
-        background: #f5f5f5;
-    }
-    QPushButton {
-        padding: 5px 10px;
-        border: 1px solid #c0c0c0;
-        border-radius: 3px;
-        background-color: #f0f0f0;
-    }
-    QPushButton:hover {
-        background-color: #e0e0e0;
-    }
-    QPushButton:pressed {
-        background-color: #d0d0d0;
-    }
-    QTextEdit {
-        border: 1px solid #c0c0c0;
-        border-radius: 3px;
-        color: #2a2a2a;
-        background: white;
-    }
-    QComboBox {
-        border: 1px solid #b0b0b0;
-        border-radius: 2px;
-        padding: 2px 4px;
-        background: white;
-        color: #2a2a2a;
-        min-height: 20px;
-    }
-    QComboBox:hover {
-        border: 1px solid #7eb8e8;
-    }
-    QComboBox QAbstractItemView {
-        background-color: #ffffff;
-        color: #2a2a2a;
-        border: 1px solid #a0a0a0;
-        selection-background-color: #2d7dd2;
-        selection-color: #ffffff;
-        outline: 0;
-    }
-    QComboBox QAbstractItemView::item {
-        min-height: 22px;
-        padding: 2px 8px;
-        color: #2a2a2a;
-        background-color: #ffffff;
-    }
-    QComboBox QAbstractItemView::item:hover {
-        background-color: #cce4f7;
-        color: #1a1a1a;
-    }
-    QComboBox QAbstractItemView::item:selected {
-        background-color: #2d7dd2;
-        color: #ffffff;
-    }
-    QDockWidget#params_dock {
-        font-size: 12px;
-    }
-    QDockWidget#params_dock::title {
-        padding: 4px;
-        background: #d0d0d0;
-        color: #1a1a1a;
-    }
-    """
-    app.setStyleSheet(qss)
+    # Minimal extra for dock title bars (keeps them light)
+    app.setStyleSheet("""
+        QDockWidget::title {
+            background: #e0e0e0;
+            padding: 3px;
+        }
+    """)
 
     w = MainWindow()
     w.showMaximized()
