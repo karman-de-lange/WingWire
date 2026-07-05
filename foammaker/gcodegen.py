@@ -1,10 +1,16 @@
 """Simple G-code generator for foam cutting shapes."""
-from typing import List, Tuple
+from typing import List, Tuple, Optional
+import math
 import re
 import numpy as np
 from . import config
 
 Point = Tuple[float, float]
+
+CUT_MODE_UPPER = "Upper Only"
+CUT_MODE_LOWER = "Lower Only"
+CUT_MODE_BOTH = "Both (Upper then Lower)"
+CUT_MODE_FULL = "Full (closed)"
 
 
 def offset_points(points: List[Point], offset_distance: float, closed: bool = True) -> List[Point]:
@@ -104,32 +110,63 @@ def load_airfoil_from_dat(path: str) -> tuple[List[Tuple[float, float]], List[Tu
 # Load Clark-Y airfoil
 CLARK_Y_UPPER, CLARK_Y_LOWER = load_airfoil_from_dat(config.CLARK_Y_DAT)
 
-def get_airfoil_points(chord: float, thickness: float, upper: List[Tuple[float, float]] = None, lower: List[Tuple[float, float]] = None, is_naca: bool = False) -> List[Point]:
-    """Generate airfoil points scaled to given chord and thickness.
-    If upper/lower not provided, uses Clark-Y."""
+
+def _resolve_airfoil(upper=None, lower=None):
     if upper is None:
         upper = CLARK_Y_UPPER
     if lower is None:
         lower = CLARK_Y_LOWER
-    # Find max thickness (actual max distance between upper/lower surfaces)
+    return upper, lower
+
+
+def _thickness_scale(upper, lower, thickness):
     max_t = max(abs(yu - yl) for (xu, yu), (xl, yl) in zip(upper, lower))
-    scale_t = thickness / max_t if max_t > 0 else 1.0
-    points = []
-    # Upper surface from TE to LE
-    for x, y in reversed(upper):
-        points.append((x * chord, y * scale_t))
-    # Lower surface from LE to TE (skip duplicate LE)
-    for x, y in lower[1:]:
-        points.append((x * chord, y * scale_t))
-    # Shift all airfoil profiles to make y range from 0 to thickness
-    min_y = min(y for _, y in points)
-    max_y = max(y for _, y in points)
-    max_thickness = max_y - min_y
-    if max_thickness > 0:
-        points = [(x, (y - min_y) * thickness / max_thickness) for x, y in points]
-    # Flip horizontally to start cutting at zero
-    points = [(chord - x, y) for x, y in points]
-    return points
+    return thickness / max_t if max_t > 0 else 1.0
+
+
+def _normalize_and_flip(points: List[Point], upper, lower, chord: float, thickness: float, scale_t: float) -> List[Point]:
+    """Normalize thickness to 0..thickness and flip so TE is at x=0."""
+    upper_scaled = [(x * chord, y * scale_t) for x, y in upper]
+    lower_scaled = [(x * chord, y * scale_t) for x, y in lower]
+    min_y = min(y for _, y in upper_scaled + lower_scaled)
+    max_y = max(y for _, y in upper_scaled + lower_scaled)
+    span = max_y - min_y
+    if span > 0:
+        points = [(x, (y - min_y) * thickness / span) for x, y in points]
+    return [(chord - x, y) for x, y in points]
+
+
+def get_upper_surface_points(chord: float, thickness: float, upper: List[Tuple[float, float]] = None, lower: List[Tuple[float, float]] = None) -> List[Point]:
+    """Open upper-surface path TE -> LE for a single hot-wire pass."""
+    upper, lower = _resolve_airfoil(upper, lower)
+    scale_t = _thickness_scale(upper, lower, thickness)
+    points = [(x * chord, y * scale_t) for x, y in reversed(upper)]
+    return _normalize_and_flip(points, upper, lower, chord, thickness, scale_t)
+
+
+def get_lower_surface_points(chord: float, thickness: float, upper: List[Tuple[float, float]] = None, lower: List[Tuple[float, float]] = None) -> List[Point]:
+    """Open lower-surface path LE -> TE for a single hot-wire pass."""
+    upper, lower = _resolve_airfoil(upper, lower)
+    scale_t = _thickness_scale(upper, lower, thickness)
+    points = [(x * chord, y * scale_t) for x, y in lower]
+    return _normalize_and_flip(points, upper, lower, chord, thickness, scale_t)
+
+
+def get_airfoil_points(chord: float, thickness: float, upper: List[Tuple[float, float]] = None, lower: List[Tuple[float, float]] = None, is_naca: bool = False) -> List[Point]:
+    """Generate closed airfoil contour (upper + lower) scaled to chord and thickness."""
+    upper_pts = get_upper_surface_points(chord, thickness, upper, lower)
+    lower_pts = get_lower_surface_points(chord, thickness, upper, lower)
+    if lower_pts and upper_pts and lower_pts[0] == upper_pts[-1]:
+        return upper_pts + lower_pts[1:]
+    return upper_pts + lower_pts
+
+
+def interpolate_at_span(span_pos: float, span_length: float, root_value: float, tip_value: float) -> float:
+    """Linear interpolation between root and tip along span."""
+    if span_length <= 0:
+        return root_value
+    t = max(0.0, min(1.0, span_pos / span_length))
+    return root_value + t * (tip_value - root_value)
  
 
 def get_naca_airfoil(code: str, num_points: int = 100) -> Tuple[List[Point], List[Point]]:
@@ -222,146 +259,232 @@ def _format_move(x: float = None, y: float = None, z: float = None, a: float = N
 
 
 
-def tapered_airfoil(root_chord: float, root_thickness: float, tip_chord: float, tip_thickness: float, length: float, foam_height: float, feedrate: float = config.TAPERED_FEEDRATE, wire_length: float = config.TAPERED_WIRE_LENGTH, dat_path: str = None, naca_code: str = None, num_points: int = 100, offset_x: float = 0.0, offset_y: float = 0.0, offset_z: float = 0.0, offset_a: float = 0.0, kerf: float = 0.0, foam_width: float = config.DEFAULT_FOAM_WIDTH, foam_depth: float = config.DEFAULT_FOAM_DEPTH, slider_separation: float = config.DEFAULT_SLIDER_SEPARATION, root_offset: float = config.DEFAULT_ROOT_OFFSET, washout: float = 0.0, wing_type: str = "Right") -> str:
-    """Generate G-code for tapered airfoil wing by cutting the wing outline."""
-    # Assume root_points and tip_points are lists of (x, y) for root/tip
-    # Interpolate/combine them into paired moves (existing logic)
-    
-    lines = header(feedrate=feedrate)
-    lines.append(f"(Tapered Airfoil: root_chord={root_chord:.1f} root_thickness={root_thickness:.1f} tip_chord={tip_chord:.1f} tip_thickness={tip_thickness:.1f} span={length:.1f} washout={washout:.1f}°)")
-    if slider_separation > 0 and root_offset >= 0 and not (root_offset == 0 and foam_depth == slider_separation):
-        lines.append(f"(Adjusted for slider separation: D={slider_separation:.1f}mm, O={root_offset:.1f}mm, L={foam_depth:.1f}mm)")
-
-    # Get airfoil data
+def _load_airfoil_data(dat_path=None, naca_code=None, num_points=100):
     if naca_code:
-        upper, lower = get_naca_airfoil(naca_code, num_points=num_points)
-        is_naca = True
-    elif dat_path:
-        upper, lower = load_airfoil_from_dat(dat_path)
-        is_naca = False
+        return get_naca_airfoil(naca_code, num_points=num_points)
+    if dat_path:
+        return load_airfoil_from_dat(dat_path)
+    return CLARK_Y_UPPER, CLARK_Y_LOWER
+
+
+def _profile_points_for_surface(root_chord, root_thickness, tip_chord, tip_thickness, upper, lower, surface: Optional[str]):
+    if surface == "upper":
+        root_fn, tip_fn = get_upper_surface_points, get_upper_surface_points
+    elif surface == "lower":
+        root_fn, tip_fn = get_lower_surface_points, get_lower_surface_points
     else:
-        upper, lower = CLARK_Y_UPPER, CLARK_Y_LOWER
-        is_naca = False
+        root_fn = tip_fn = get_airfoil_points
+    return root_fn(root_chord, root_thickness, upper, lower), tip_fn(tip_chord, tip_thickness, upper, lower)
 
-    # Get root and tip points
-    root_points = get_airfoil_points(root_chord, root_thickness, upper, lower, is_naca)
-    tip_points = get_airfoil_points(tip_chord, tip_thickness, upper, lower, is_naca)
 
-    # Apply washout to tip profile
-    if washout != 0:
-        import math
-        theta = math.radians(-washout)  # clockwise rotation to reduce AoA
-        cx = tip_chord  # LE x position
-        cy = 0  # LE y position
-        tip_points = [(cx + (x - cx) * math.cos(theta) - (y - cy) * math.sin(theta),
-                       cy + (x - cx) * math.sin(theta) + (y - cy) * math.cos(theta)) for x, y in tip_points]
+def _apply_washout(tip_points, tip_chord, washout):
+    if washout == 0:
+        return tip_points
+    theta = math.radians(-washout)
+    cx, cy = tip_chord, 0.0
+    return [
+        (cx + (x - cx) * math.cos(theta) - (y - cy) * math.sin(theta),
+         cy + (x - cx) * math.sin(theta) + (y - cy) * math.cos(theta))
+        for x, y in tip_points
+    ]
 
-    # Apply geometric scaling for slider separation
-    if slider_separation > 0 and root_offset >= 0 and not (root_offset == 0 and foam_depth == slider_separation):
-        D = slider_separation
-        O = root_offset
-        L = foam_depth
-        if L > D - O:
-            raise ValueError(f"Invalid geometry: foam depth {L}mm exceeds available space (D={D}mm - O={O}mm = {D-O}mm)")
-        o = O / D
-        l = L / D
-        t = o + l
-        alpha = 1 - o
-        beta = o
-        gamma = 1 - t
-        delta = t
-        det = alpha * delta - beta * gamma
-        if abs(det) < 1e-6:
-            raise ValueError(f"Invalid geometry: determinant is zero (D={D}, O={O}, L={L})")
 
-        # Scale each point pair
-        scaled_root_points = []
-        scaled_tip_points = []
-        for (x_r, y_r), (x_t, y_t) in zip(root_points, tip_points):
-            # Horizontal scaling (X, A)
-            machine_x_root = (delta * x_r - beta * x_t) / det
-            machine_a_tip = (-gamma * x_r + alpha * x_t) / det
-            # Vertical scaling (Y, Z)
-            machine_y_root = (delta * y_r - beta * y_t) / det
-            machine_z_tip = (-gamma * y_r + alpha * y_t) / det
-            scaled_root_points.append((machine_x_root, machine_y_root))
-            scaled_tip_points.append((machine_a_tip, machine_z_tip))
-        root_points = scaled_root_points
-        tip_points = scaled_tip_points
+def _apply_slider_scaling(root_points, tip_points, slider_separation, root_offset, foam_depth):
+    if not (slider_separation > 0 and root_offset >= 0 and not (root_offset == 0 and foam_depth == slider_separation)):
+        return root_points, tip_points
+    D, O, L = slider_separation, root_offset, foam_depth
+    if L > D - O:
+        raise ValueError(f"Invalid geometry: foam depth {L}mm exceeds available space (D={D}mm - O={O}mm = {D-O}mm)")
+    o, l = O / D, L / D
+    t = o + l
+    alpha, beta, gamma, delta = 1 - o, o, 1 - t, t
+    det = alpha * delta - beta * gamma
+    if abs(det) < 1e-6:
+        raise ValueError(f"Invalid geometry: determinant is zero (D={D}, O={O}, L={L})")
+    scaled_root, scaled_tip = [], []
+    for (x_r, y_r), (x_t, y_t) in zip(root_points, tip_points):
+        scaled_root.append(((delta * x_r - beta * x_t) / det, (delta * y_r - beta * y_t) / det))
+        scaled_tip.append(((-gamma * x_r + alpha * x_t) / det, (-gamma * y_r + alpha * y_t) / det))
+    return scaled_root, scaled_tip
 
-    # Apply wing type axis swapping
+
+def _apply_profile_transforms(root_points, tip_points, tip_chord, washout, slider_separation, root_offset,
+                            foam_depth, wing_type, kerf, offset_x, offset_y, offset_z, offset_a, closed: bool):
+    tip_points = _apply_washout(tip_points, tip_chord, washout)
+    root_points, tip_points = _apply_slider_scaling(root_points, tip_points, slider_separation, root_offset, foam_depth)
     if wing_type == "Left":
-        # For left wing: root uses A,Z; tip uses X,Y
-        # Swap root and tip points
         root_points, tip_points = tip_points, root_points
-        # Swap offsets accordingly
         offset_x, offset_y, offset_z, offset_a = offset_a, offset_z, offset_y, offset_x
-
-    # Apply kerf compensation (offset outward by kerf/2)
     if kerf > 0:
-        root_points = offset_points(root_points, kerf / 2, closed=True)
-        tip_points = offset_points(tip_points, kerf / 2, closed=True)
-
-    # Apply repositioning offsets
+        root_points = offset_points(root_points, kerf / 2, closed=closed)
+        tip_points = offset_points(tip_points, kerf / 2, closed=closed)
     root_points = [(x + offset_x, y + offset_y) for x, y in root_points]
     tip_points = [(a + offset_a, z + offset_z) for a, z in tip_points]
+    return root_points, tip_points, offset_x, offset_y, offset_z, offset_a
 
-    # Initialize current position
-    current_x = 0.0
-    current_y = 0.0
-    current_z = 0.0
-    current_a = 0.0
 
-    # Move to start
+def _append_profile_pass(lines, root_points, tip_points, feedrate, foam_width, foam_depth, label: str,
+                         close_loop: bool = False) -> Tuple[float, float, float, float]:
+    """Append one coordinated root/tip cutting pass. Returns ending position."""
+    current_x = current_y = current_z = current_a = 0.0
+    lines.append(f"({label})")
     x0, y0 = root_points[0]
     a0, z0 = tip_points[0]
 
-    # Go to zero first
-    lines.append(_format_move(x=0, y=0, z=0, a=0, foam_width=foam_width, foam_depth=foam_depth, current_x=current_x, current_y=current_y, current_z=current_z, current_a=current_a))
-    current_x = 0
-    current_y = 0
-    current_z = 0
-    current_a = 0
+    lines.append(_format_move(x=0, y=0, z=0, a=0, foam_width=foam_width, foam_depth=foam_depth,
+                            current_x=current_x, current_y=current_y, current_z=current_z, current_a=current_a))
+    current_x = current_y = current_z = current_a = 0.0
 
-    # Move up to the same level as profile start
-    lines.append(_format_move(x=0, y=y0, z=z0, a=0, foam_width=foam_width, foam_depth=foam_depth, current_x=current_x, current_y=current_y, current_z=current_z, current_a=current_a))
-    current_x = 0
-    current_y = y0
-    current_z = z0
-    current_a = 0
+    lines.append(_format_move(x=0, y=y0, z=z0, a=0, foam_width=foam_width, foam_depth=foam_depth,
+                            current_x=current_x, current_y=current_y, current_z=current_z, current_a=current_a))
+    current_y, current_z = y0, z0
 
-    # Move to profile start position
-    lines.append(_format_move(x=x0, y=y0, z=z0, a=a0, foam_width=foam_width, foam_depth=foam_depth, current_x=current_x, current_y=current_y, current_z=current_z, current_a=current_a))
-    current_x = x0
-    current_y = y0
-    current_z = z0
-    current_a = a0
+    lines.append(_format_move(x=x0, y=y0, z=z0, a=a0, foam_width=foam_width, foam_depth=foam_depth,
+                            current_x=current_x, current_y=current_y, current_z=current_z, current_a=current_a))
+    current_x, current_y, current_z, current_a = x0, y0, z0, a0
 
-
-    # Cut contour
     for i, (x, y) in enumerate(root_points[1:], 1):
         a, z = tip_points[i]
-        lines.append(_format_move(x=x, y=y, z=z, a=a, f=feedrate, foam_width=foam_width, foam_depth=foam_depth, current_x=current_x, current_y=current_y, current_z=current_z, current_a=current_a))
-        current_x = x
-        current_y = y
-        current_z = z
-        current_a = a
+        lines.append(_format_move(x=x, y=y, z=z, a=a, f=feedrate, foam_width=foam_width, foam_depth=foam_depth,
+                                current_x=current_x, current_y=current_y, current_z=current_z, current_a=current_a))
+        current_x, current_y, current_z, current_a = x, y, z, a
+
+    if close_loop:
+        lines.append(_format_move(x=x0, y=y0, z=z0, a=a0, f=feedrate, foam_width=foam_width, foam_depth=foam_depth,
+                                current_x=current_x, current_y=current_y, current_z=current_z, current_a=current_a))
+        current_x, current_y, current_z, current_a = x0, y0, z0, a0
+
+    lines.append(_format_move(x=0, y=current_y, z=current_z, a=0, foam_width=foam_width, foam_depth=foam_depth,
+                            current_x=current_x, current_y=current_y, current_z=current_z, current_a=current_a))
+    return 0.0, current_y, current_z, 0.0
 
 
-    # Close the loop back to starting TE point (tiny vertical cut at TE)
-    lines.append(_format_move(x=x0, y=y0, z=z0, a=a0, f=feedrate, foam_width=foam_width, foam_depth=foam_depth, current_x=current_x, current_y=current_y, current_z=current_z, current_a=current_a))
-    current_x = x0
-    current_y = y0
-    current_z = z0
-    current_a = a0
-    #Move back to edge of block via original cut
-    lines.append(_format_move(x=0, y=y0, z=z0, a=0, foam_width=foam_width, foam_depth=foam_depth, current_x=current_x, current_y=current_y, current_z=current_z, current_a=current_a))
-    current_x = 0
-    current_y = y0
-    current_z = z0
-    current_a = 0
+def _circle_points(cx: float, cy: float, radius: float, num_points: int = 16) -> List[Point]:
+    pts = []
+    for i in range(num_points):
+        angle = 2 * math.pi * i / num_points
+        pts.append((cx + radius * math.cos(angle), cy + radius * math.sin(angle)))
+    pts.append(pts[0])
+    return pts
 
-     
+
+def cut_lightning_holes(holes, root_chord: float, tip_chord: float, root_thickness: float, tip_thickness: float,
+                        span_length: float, feedrate: float = config.TAPERED_FEEDRATE,
+                        foam_width: float = config.DEFAULT_FOAM_WIDTH,
+                        foam_depth: float = config.DEFAULT_FOAM_DEPTH,
+                        num_circle_points: int = 16) -> List[str]:
+    """Generate G-code lines for lightning holes with tapered root/tip circles."""
+    if not holes:
+        return []
+    lines = ["(Lightning Holes)"]
+    for hole in holes:
+        span_pos = float(hole["span_position"])
+        diameter = float(hole["diameter"])
+        chord_pct = float(hole.get("chord_percentage", 50.0))
+        radius = diameter / 2
+
+        chord_r = interpolate_at_span(span_pos, span_length, root_chord, tip_chord)
+        chord_t = interpolate_at_span(span_pos, span_length, tip_chord, root_chord)
+        thick_r = interpolate_at_span(span_pos, span_length, root_thickness, tip_thickness)
+        thick_t = interpolate_at_span(span_pos, span_length, tip_thickness, root_thickness)
+
+        cx_r = chord_r * (1 - chord_pct / 100.0)
+        cy_r = thick_r / 2.0
+        cx_t = chord_t * (1 - chord_pct / 100.0)
+        cy_t = thick_t / 2.0
+
+        root_circle = _circle_points(cx_r, cy_r, radius, num_circle_points)
+        tip_circle = _circle_points(cx_t, cy_t, radius, num_circle_points)
+
+        rx0, ry0 = root_circle[0]
+        ax0, az0 = tip_circle[0]
+        lines.append(_format_move(x=rx0, y=ry0, z=az0, a=ax0, foam_width=foam_width, foam_depth=foam_depth))
+        for (rx, ry), (ax, az) in zip(root_circle[1:], tip_circle[1:]):
+            lines.append(_format_move(x=rx, y=ry, z=az, a=ax, f=feedrate, foam_width=foam_width, foam_depth=foam_depth))
+    return lines
+
+
+def cut_spar_locations(spars, span_length: float, root_chord: float, tip_chord: float,
+                       root_thickness: float, tip_thickness: float,
+                       slot_width: float = config.DEFAULT_SPAR_SLOT_WIDTH,
+                       feedrate: float = config.TAPERED_FEEDRATE,
+                       foam_width: float = config.DEFAULT_FOAM_WIDTH,
+                       foam_depth: float = config.DEFAULT_FOAM_DEPTH) -> List[str]:
+    """Generate G-code lines for spar slots at interpolated span/chord positions."""
+    if not spars:
+        return []
+    lines = ["(Spar Locations)"]
+    half_slot = slot_width / 2.0
+    for spar in spars:
+        span_pct = float(spar["span_percentage"])
+        chord_pct = float(spar["chord_percentage"])
+        width = float(spar.get("slot_width", slot_width))
+        half = width / 2.0
+
+        span_pos = span_pct * span_length / 100.0
+        chord_r = interpolate_at_span(span_pos, span_length, root_chord, tip_chord)
+        chord_t = interpolate_at_span(span_pos, span_length, tip_chord, root_chord)
+        thick_r = interpolate_at_span(span_pos, span_length, root_thickness, tip_thickness)
+        thick_t = interpolate_at_span(span_pos, span_length, tip_thickness, root_thickness)
+
+        x_pos_r = chord_r * (1 - chord_pct / 100.0)
+        x_pos_t = chord_t * (1 - chord_pct / 100.0)
+        x_start_r, x_end_r = x_pos_r - half, x_pos_r + half
+        x_start_t, x_end_t = x_pos_t - half, x_pos_t + half
+
+        lines.append(_format_move(x=x_start_r, y=thick_r / 2, z=thick_t / 2, a=x_start_t,
+                                foam_width=foam_width, foam_depth=foam_depth))
+        lines.append(_format_move(x=x_end_r, y=thick_r / 2, z=thick_t / 2, a=x_end_t, f=feedrate,
+                                foam_width=foam_width, foam_depth=foam_depth))
+        lines.append(_format_move(x=x_start_r, y=0.0, z=0.0, a=x_start_t, f=feedrate,
+                                foam_width=foam_width, foam_depth=foam_depth))
+        lines.append(_format_move(x=x_end_r, y=0.0, z=0.0, a=x_end_t, f=feedrate,
+                                foam_width=foam_width, foam_depth=foam_depth))
+        lines.append(_format_move(x=x_start_r, y=thick_r / 2, z=thick_t / 2, a=x_start_t, f=feedrate,
+                                foam_width=foam_width, foam_depth=foam_depth))
+    return lines
+
+
+def tapered_airfoil(root_chord: float, root_thickness: float, tip_chord: float, tip_thickness: float, length: float, foam_height: float, feedrate: float = config.TAPERED_FEEDRATE, wire_length: float = config.TAPERED_WIRE_LENGTH, dat_path: str = None, naca_code: str = None, num_points: int = 100, offset_x: float = 0.0, offset_y: float = 0.0, offset_z: float = 0.0, offset_a: float = 0.0, kerf: float = 0.0, foam_width: float = config.DEFAULT_FOAM_WIDTH, foam_depth: float = config.DEFAULT_FOAM_DEPTH, slider_separation: float = config.DEFAULT_SLIDER_SEPARATION, root_offset: float = config.DEFAULT_ROOT_OFFSET, washout: float = 0.0, wing_type: str = "Right", cut_mode: str = config.DEFAULT_CUT_MODE, lightning_holes: list = None, spars: list = None, spar_slot_width: float = config.DEFAULT_SPAR_SLOT_WIDTH) -> str:
+    """Generate G-code for tapered airfoil wing with separate upper/lower passes."""
+    lines = header(feedrate=feedrate)
+    lines.append(f"(Tapered Airfoil: root_chord={root_chord:.1f} root_thickness={root_thickness:.1f} tip_chord={tip_chord:.1f} tip_thickness={tip_thickness:.1f} span={length:.1f} washout={washout:.1f} cut_mode={cut_mode})")
+    if slider_separation > 0 and root_offset >= 0 and not (root_offset == 0 and foam_depth == slider_separation):
+        lines.append(f"(Adjusted for slider separation: D={slider_separation:.1f}mm, O={root_offset:.1f}mm, L={foam_depth:.1f}mm)")
+
+    upper, lower = _load_airfoil_data(dat_path, naca_code, num_points)
+
+    passes = []
+    if cut_mode == CUT_MODE_UPPER:
+        passes.append(("upper", "Upper surface pass", False))
+    elif cut_mode == CUT_MODE_LOWER:
+        passes.append(("lower", "Lower surface pass", False))
+    elif cut_mode == CUT_MODE_FULL:
+        passes.append((None, "Full closed contour", True))
+    else:
+        passes.append(("upper", "Upper surface pass - cut 1 of 2", False))
+        passes.append(("lower", "Lower surface pass - cut 2 of 2", False))
+
+    for surface, label, close_loop in passes:
+        root_pts, tip_pts = _profile_points_for_surface(
+            root_chord, root_thickness, tip_chord, tip_thickness, upper, lower, surface
+        )
+        root_pts, tip_pts, _, _, _, _ = _apply_profile_transforms(
+            root_pts, tip_pts, tip_chord, washout, slider_separation, root_offset, foam_depth,
+            wing_type, kerf, offset_x, offset_y, offset_z, offset_a, closed=close_loop
+        )
+        _append_profile_pass(lines, root_pts, tip_pts, feedrate, foam_width, foam_depth, label, close_loop)
+
+    if lightning_holes:
+        lines.extend(cut_lightning_holes(
+            lightning_holes, root_chord, tip_chord, root_thickness, tip_thickness, length,
+            feedrate=feedrate, foam_width=foam_width, foam_depth=foam_depth
+        ))
+    if spars:
+        lines.extend(cut_spar_locations(
+            spars, length, root_chord, tip_chord, root_thickness, tip_thickness,
+            slot_width=spar_slot_width, feedrate=feedrate, foam_width=foam_width, foam_depth=foam_depth
+        ))
 
     lines += footer()
     return "\n".join(lines) + "\n"
@@ -570,6 +693,40 @@ def line_intersects_box(start: Tuple[float, float, float, float], end: Tuple[flo
     t_max = min(tx_max, ty_max, tz_max, ta_max)
 
     return t_min <= t_max and t_min <= 1.0 and t_max >= 0.0
+
+
+def parse_holes_text(text: str) -> list:
+    """Parse lightning hole lines: span_mm, diameter_mm [, chord_percent]."""
+    holes = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = [p.strip() for p in line.split(",")]
+        if len(parts) < 2:
+            continue
+        hole = {"span_position": float(parts[0]), "diameter": float(parts[1])}
+        if len(parts) >= 3:
+            hole["chord_percentage"] = float(parts[2])
+        holes.append(hole)
+    return holes
+
+
+def parse_spars_text(text: str) -> list:
+    """Parse spar slot lines: span_percent, chord_percent [, slot_width_mm]."""
+    spars = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = [p.strip() for p in line.split(",")]
+        if len(parts) < 2:
+            continue
+        spar = {"span_percentage": float(parts[0]), "chord_percentage": float(parts[1])}
+        if len(parts) >= 3:
+            spar["slot_width"] = float(parts[2])
+        spars.append(spar)
+    return spars
 
 
 def adjust_gcode_for_block_safety(gcode: str, foam_width: float, foam_height: float, foam_depth: float, feedrate: float) -> str:

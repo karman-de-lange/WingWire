@@ -11,16 +11,14 @@ class TestGCodeGen(unittest.TestCase):
         self.assertAlmostEqual(upper[-1][0], 1.0, places=4)
         self.assertGreater(max(y for _, y in upper), 0.0)
         self.assertLess(min(y for _, y in lower), 0.0)
-        # Max thickness ~10.5% for NACA0012 (actual max thickness distribution)
-        max_t = max(abs(yu - yl) for xu,yu in upper for xl,yl in lower if abs(xu - xl) < 0.01)
+        max_t = max(abs(yu - yl) for xu, yu in upper for xl, yl in lower if abs(xu - xl) < 0.01)
         self.assertAlmostEqual(max_t, 0.105, places=2)
 
     def test_naca_airfoil_cambered(self):
         upper, lower = gcodegen.get_naca_airfoil("2412", num_points=100)
         self.assertEqual(len(upper), 51)
         self.assertEqual(len(lower), 51)
-        # Camber: max yc ~0.02 at x~0.4
-        max_yc = max(0.5*(yu + yl) for xu,yu in upper for xl,yl in lower if abs(xu - xl) < 0.01)
+        max_yc = max(0.5 * (yu + yl) for xu, yu in upper for xl, yl in lower if abs(xu - xl) < 0.01)
         self.assertAlmostEqual(max_yc, 0.02, places=2)
 
     def test_naca_airfoil_num_points(self):
@@ -36,23 +34,93 @@ class TestGCodeGen(unittest.TestCase):
             gcodegen.get_naca_airfoil("123")
 
     def test_airfoil_thickness_scaling(self):
-        # Test that thickness scaling now works correctly (was halving before)
         upper, lower = gcodegen.get_naca_airfoil("0012")
         points20 = gcodegen.get_airfoil_points(100, 20, upper, lower)
         points10 = gcodegen.get_airfoil_points(100, 10, upper, lower)
-        
-        # Extract z coordinates (y in airfoil coords)
         z20 = [p[1] for p in points20]
         z10 = [p[1] for p in points10]
-        
-        # Max thickness should scale linearly
         max_t20 = max(z20) - min(z20)
         max_t10 = max(z10) - min(z10)
         self.assertAlmostEqual(max_t20, 20.0, places=1)
         self.assertAlmostEqual(max_t10, 10.0, places=1)
         self.assertAlmostEqual(max_t20 / max_t10, 2.0, places=1)
 
-     
+    def test_upper_lower_surface_points(self):
+        upper, lower = gcodegen.get_naca_airfoil("0012")
+        upper_pts = gcodegen.get_upper_surface_points(200, 20, upper, lower)
+        lower_pts = gcodegen.get_lower_surface_points(200, 20, upper, lower)
+        full_pts = gcodegen.get_airfoil_points(200, 20, upper, lower)
+
+        self.assertGreater(len(upper_pts), 10)
+        self.assertGreater(len(lower_pts), 10)
+        self.assertAlmostEqual(upper_pts[0][0], 0.0, places=1)  # TE at x=0
+        self.assertAlmostEqual(lower_pts[-1][0], 0.0, places=1)  # TE at x=0
+        self.assertLess(len(upper_pts) + len(lower_pts) - 1, len(full_pts) + 5)
+
+    def test_two_pass_cut_mode(self):
+        g = gcodegen.tapered_airfoil(
+            200, 20, 150, 15, 100, 50,
+            naca_code="0012", cut_mode=gcodegen.CUT_MODE_BOTH,
+            slider_separation=0, root_offset=0,
+        )
+        self.assertIn("Upper surface pass - cut 1 of 2", g)
+        self.assertIn("Lower surface pass - cut 2 of 2", g)
+        self.assertEqual(g.count("(Upper surface pass"), 1)
+        self.assertEqual(g.count("(Lower surface pass"), 1)
+
+    def test_upper_only_cut_mode(self):
+        g = gcodegen.tapered_airfoil(
+            200, 20, 150, 15, 100, 50,
+            naca_code="0012", cut_mode=gcodegen.CUT_MODE_UPPER,
+            slider_separation=0, root_offset=0,
+        )
+        self.assertIn("Upper surface pass", g)
+        self.assertNotIn("Lower surface pass", g)
+
+    def test_cut_lightning_holes(self):
+        holes = [{"span_position": 50.0, "diameter": 10.0, "chord_percentage": 50.0}]
+        lines = gcodegen.cut_lightning_holes(
+            holes, root_chord=200.0, tip_chord=150.0,
+            root_thickness=20.0, tip_thickness=15.0, span_length=100.0,
+        )
+        g = "\n".join(lines)
+        self.assertIn("(Lightning Holes)", g)
+        self.assertIn("G1", g)
+        # Mid-span chord = 175, 50% from LE -> x = 87.5
+        self.assertIn("X87.5000", g)
+
+    def test_cut_spar_locations(self):
+        spars = [{"span_percentage": 50.0, "chord_percentage": 25.0}]
+        lines = gcodegen.cut_spar_locations(
+            spars, span_length=100.0, root_chord=200.0, tip_chord=150.0,
+            root_thickness=20.0, tip_thickness=15.0, slot_width=10.0,
+        )
+        g = "\n".join(lines)
+        self.assertIn("(Spar Locations)", g)
+        self.assertIn("G1", g)
+        # chord at 50% span = 175, 25% from LE -> 131.25, slot half=5 -> start 126.25
+        self.assertIn("X126.2500", g)
+
+    def test_parse_holes_and_spars_text(self):
+        holes = gcodegen.parse_holes_text("25, 10\n50, 15, 40\n# comment")
+        spars = gcodegen.parse_spars_text("50, 25, 10")
+        self.assertEqual(len(holes), 2)
+        self.assertEqual(holes[1]["chord_percentage"], 40.0)
+        self.assertEqual(spars[0]["slot_width"], 10.0)
+
+    def test_wing_gcode_with_features(self):
+        holes = [{"span_position": 50.0, "diameter": 10.0}]
+        spars = [{"span_percentage": 50.0, "chord_percentage": 25.0}]
+        g = gcodegen.tapered_airfoil(
+            200, 20, 150, 15, 100, 50,
+            naca_code="0012",
+            cut_mode=gcodegen.CUT_MODE_BOTH,
+            lightning_holes=holes, spars=spars,
+            slider_separation=0, root_offset=0,
+        )
+        self.assertIn("(Lightning Holes)", g)
+        self.assertIn("(Spar Locations)", g)
+
 
 if __name__ == '__main__':
     unittest.main()

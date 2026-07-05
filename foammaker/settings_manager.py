@@ -42,6 +42,9 @@ class SettingsManager:
             "root_offset": str(config.DEFAULT_ROOT_OFFSET),
             "washout": str(config.DEFAULT_TIP_WASHOUT),
             "wing_type": config.DEFAULT_WING_TYPE,
+            "cut_mode": config.DEFAULT_CUT_MODE,
+            "lightning_holes": "",
+            "spars": "",
             "current_project_path": ""
         }
 

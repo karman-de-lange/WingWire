@@ -120,6 +120,19 @@ class MainWindow(QMainWindow):
         self.kerf_enable.setChecked(True)
         self.kerf_enable.stateChanged.connect(self.on_kerf_enable_changed)
         right_form.addRow(self.kerf_enable)
+        self.cut_mode_combo = QComboBox()
+        self.cut_mode_combo.addItems([
+            gcodegen.CUT_MODE_BOTH,
+            gcodegen.CUT_MODE_UPPER,
+            gcodegen.CUT_MODE_LOWER,
+            gcodegen.CUT_MODE_FULL,
+        ])
+        self.cut_mode_combo.setCurrentText(config.DEFAULT_CUT_MODE)
+        self.cut_mode_combo.setToolTip(
+            "Upper/Lower: separate hot-wire passes (recommended).\n"
+            "Full (closed): legacy single closed-loop cut."
+        )
+        right_form.addRow("Cut Mode:", self.cut_mode_combo)
         cutting_hbox.addLayout(right_form)
         cutting_layout.addWidget(cutting_group)
         tab_widget.addTab(cutting_tab, "Cutting Parameters")
@@ -218,6 +231,32 @@ class MainWindow(QMainWindow):
         scroll_area.setWidgetResizable(True)
         status_layout.addWidget(scroll_area)
         tab_widget.addTab(status_tab, "Status")
+
+        # Wing Features Tab (lightning holes, spar slots)
+        features_tab = QWidget()
+        features_layout = QVBoxLayout(features_tab)
+        holes_group = QGroupBox("Lightning Holes")
+        holes_layout = QVBoxLayout(holes_group)
+        holes_help = QLabel("One per line: span_mm, diameter_mm [, chord_% from LE]")
+        holes_help.setWordWrap(True)
+        holes_layout.addWidget(holes_help)
+        self.lightning_holes_input = QTextEdit()
+        self.lightning_holes_input.setPlaceholderText("# Example:\n25, 10\n50, 15, 40\n75, 10")
+        self.lightning_holes_input.setMaximumHeight(100)
+        holes_layout.addWidget(self.lightning_holes_input)
+        features_layout.addWidget(holes_group)
+
+        spars_group = QGroupBox("Spar Slots")
+        spars_layout = QVBoxLayout(spars_group)
+        spars_help = QLabel("One per line: span_%, chord_% from LE [, slot_width_mm]")
+        spars_help.setWordWrap(True)
+        spars_layout.addWidget(spars_help)
+        self.spars_input = QTextEdit()
+        self.spars_input.setPlaceholderText("# Example:\n25, 25\n50, 25, 10\n75, 30")
+        self.spars_input.setMaximumHeight(100)
+        spars_layout.addWidget(self.spars_input)
+        features_layout.addWidget(spars_group)
+        tab_widget.addTab(features_tab, "Wing Features")
         
         tab_widget.addTab(offsets_tab, "Reposition Offsets")
 
@@ -248,6 +287,9 @@ class MainWindow(QMainWindow):
         self.offset_a_input.textChanged.connect(self.debounce_on_airfoil)
         self.washout_input.textChanged.connect(self.debounce_on_airfoil)
         self.wing_type_combo.currentTextChanged.connect(self.debounce_on_airfoil)
+        self.cut_mode_combo.currentTextChanged.connect(self.debounce_on_airfoil)
+        self.lightning_holes_input.textChanged.connect(self.debounce_on_airfoil)
+        self.spars_input.textChanged.connect(self.debounce_on_airfoil)
 
         # gcode view
         self.gcode_view = QTextEdit()
@@ -612,7 +654,10 @@ class MainWindow(QMainWindow):
         else:
             kerf = 0.0
         wing_type = self.wing_type_combo.currentText()
-        return feed, root_w, root_h_percent, tip_w, tip_h_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, kerf, slider_separation, root_offset, washout, wing_type
+        cut_mode = self.cut_mode_combo.currentText()
+        lightning_holes = gcodegen.parse_holes_text(self.lightning_holes_input.toPlainText())
+        spars = gcodegen.parse_spars_text(self.spars_input.toPlainText())
+        return feed, root_w, root_h_percent, tip_w, tip_h_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, kerf, slider_separation, root_offset, washout, wing_type, cut_mode, lightning_holes, spars
 
     def on_select_dat(self):
         p, _ = QFileDialog.getOpenFileName(self, "Select Airfoil .dat File", str(Path.cwd()), "DAT files (*.dat);;All files (*)")
@@ -624,7 +669,7 @@ class MainWindow(QMainWindow):
             # Auto-generate G-code when file is selected
             self.on_airfoil()
 
-    def generate_gcode(self, feed, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, kerf, airfoil_type, naca_code, dat_path, slider_separation, root_offset, upper=None, lower=None, is_naca=False, washout=0.0, wing_type="Right"):
+    def generate_gcode(self, feed, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, kerf, airfoil_type, naca_code, dat_path, slider_separation, root_offset, upper=None, lower=None, is_naca=False, washout=0.0, wing_type="Right", cut_mode=config.DEFAULT_CUT_MODE, lightning_holes=None, spars=None):
         if upper is None or lower is None:
             try:
                 if naca_code:
@@ -653,10 +698,12 @@ class MainWindow(QMainWindow):
                                              feedrate=feed, wire_length=wire_l,
                                              dat_path=dat_path, naca_code=naca_code, num_points=num_points,
                                              offset_x=offset_x, offset_y=offset_y, offset_z=offset_z, offset_a=offset_a, kerf=kerf,
-                                             slider_separation=slider_separation, root_offset=root_offset, foam_depth=foam_depth, washout=washout, wing_type=wing_type)
+                                             slider_separation=slider_separation, root_offset=root_offset, foam_depth=foam_depth,
+                                             washout=washout, wing_type=wing_type, cut_mode=cut_mode,
+                                             lightning_holes=lightning_holes or None, spars=spars or None)
         return g, original_root_thickness, original_tip_thickness, desired_root_thickness, desired_tip_thickness
 
-    def update_calculations(self, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_width, foam_height, foam_depth, airfoil_type, num_points, original_root_thickness, original_tip_thickness, desired_root_thickness, desired_tip_thickness, kerf, slider_separation, root_offset, washout, wing_type):
+    def update_calculations(self, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_width, foam_height, foam_depth, airfoil_type, num_points, original_root_thickness, original_tip_thickness, desired_root_thickness, desired_tip_thickness, kerf, slider_separation, root_offset, washout, wing_type, cut_mode, lightning_holes, spars):
         # Compute tip_offset and check validity
         tip_offset = slider_separation - root_offset - foam_depth
         warning = ""
@@ -667,14 +714,15 @@ class MainWindow(QMainWindow):
         # display calculations
         calc_text = f"Root Chord: {root_chord}mm, Original Thickness: {original_root_thickness:.1f}mm, Change: {root_percent:.1f}%, Final: {desired_root_thickness:.1f}mm\n" \
                     f"Tip Chord: {tip_chord}mm, Original Thickness: {original_tip_thickness:.1f}mm, Change: {tip_percent:.1f}%, Final: {desired_tip_thickness:.1f}mm\n" \
-                    f"Span: {length}mm, Wire Length: {wire_l}mm, Tip Washout: {washout:.1f}°, Wing Type: {wing_type}\n" \
+                    f"Span: {length}mm, Wire Length: {wire_l}mm, Tip Washout: {washout:.1f}°, Wing Type: {wing_type}, Cut Mode: {cut_mode}\n" \
                     f"Foam Block: {foam_width}x{foam_height}x{foam_depth} mm\n" \
                     f"Machine: Slider Separation: {slider_separation}mm, Root Offset: {root_offset}mm, Tip Offset: {tip_offset:.1f}mm\n" \
+                    f"Features: {len(lightning_holes)} lightning hole(s), {len(spars)} spar slot(s)\n" \
                     f"Airfoil: {airfoil_type}, Points: {num_points}, Kerf: {kerf:.3f}mm{warning}"
         self.calc_view.setText(calc_text)
 
     def on_airfoil(self):
-        feed, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, kerf, slider_separation, root_offset, washout, wing_type = self._params()
+        feed, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, kerf, slider_separation, root_offset, washout, wing_type, cut_mode, lightning_holes, spars = self._params()
         # Store offsets for plotting
         self.offset_x = offset_x
         self.offset_y = offset_y
@@ -704,7 +752,7 @@ class MainWindow(QMainWindow):
             is_naca = False
 
         g, original_root_thickness, original_tip_thickness, desired_root_thickness, desired_tip_thickness = self.generate_gcode(
-            feed, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, kerf, airfoil_type, naca_code, dat_path, slider_separation, root_offset, upper, lower, is_naca, washout, wing_type
+            feed, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, kerf, airfoil_type, naca_code, dat_path, slider_separation, root_offset, upper, lower, is_naca, washout, wing_type, cut_mode, lightning_holes, spars
         )
 
         # Adjust G-code to avoid rapid moves through the foam block
@@ -721,11 +769,15 @@ class MainWindow(QMainWindow):
         self.plotter.update_foam_dims(foam_width, foam_height, foam_depth)
         self.plotter.update_machine_dims(slider_separation, root_offset)
 
-        self.update_calculations(root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_width, foam_height, foam_depth, airfoil_type, num_points, original_root_thickness, original_tip_thickness, desired_root_thickness, desired_tip_thickness, kerf, slider_separation, root_offset, washout, wing_type)
+        self.update_calculations(root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_width, foam_height, foam_depth, airfoil_type, num_points, original_root_thickness, original_tip_thickness, desired_root_thickness, desired_tip_thickness, kerf, slider_separation, root_offset, washout, wing_type, cut_mode, lightning_holes, spars)
 
-        # Compute desired profiles for visualization
-        desired_root_points = gcodegen.get_airfoil_points(root_chord, desired_root_thickness, upper, lower, is_naca)
-        desired_tip_points = gcodegen.get_airfoil_points(tip_chord, desired_tip_thickness, upper, lower, is_naca)
+        # Compute desired profiles for visualization (show upper+lower for reference)
+        desired_root_upper = gcodegen.get_upper_surface_points(root_chord, desired_root_thickness, upper, lower)
+        desired_root_lower = gcodegen.get_lower_surface_points(root_chord, desired_root_thickness, upper, lower)
+        desired_tip_upper = gcodegen.get_upper_surface_points(tip_chord, desired_tip_thickness, upper, lower)
+        desired_tip_lower = gcodegen.get_lower_surface_points(tip_chord, desired_tip_thickness, upper, lower)
+        desired_root_points = desired_root_upper + desired_root_lower[1:]
+        desired_tip_points = desired_tip_upper + desired_tip_lower[1:]
 
         # Apply washout to desired tip points for visualization
         if washout != 0:
@@ -795,7 +847,7 @@ class MainWindow(QMainWindow):
 
     def on_visualize(self):
         try:
-            feed, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, kerf, slider_separation, root_offset, washout, wing_type = self._params()
+            feed, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, kerf, slider_separation, root_offset, washout, wing_type, *_ = self._params()
             # Get points for root and tip airfoils
             airfoil_type = self.airfoil_type.currentText()
             naca_code = None
@@ -843,7 +895,7 @@ class MainWindow(QMainWindow):
 
     def on_visualize_gcode(self):
         try:
-            feed, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, kerf, slider_separation, root_offset, washout, wing_type = self._params()
+            feed, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, kerf, slider_separation, root_offset, washout, wing_type, *_ = self._params()
             # Use the G-code from the text edit widget
             g = self.gcode_view.toPlainText().strip()
             if not g:
@@ -924,7 +976,7 @@ class MainWindow(QMainWindow):
 
         # Start simulation
         try:
-            feed, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, kerf, slider_separation, root_offset, washout, wing_type = self._params()
+            feed, root_chord, root_percent, tip_chord, tip_percent, length, wire_l, foam_thickness, foam_width, foam_height, foam_depth, num_points, offset_x, offset_y, offset_z, offset_a, kerf, slider_separation, root_offset, washout, wing_type, *_ = self._params()
             gcode_text = self.gcode_view.toPlainText().strip()
             if not gcode_text:
                 QMessageBox.warning(self, "Simulation Error", "No G-code to simulate")
@@ -985,6 +1037,9 @@ class MainWindow(QMainWindow):
                 "root_offset": self.root_offset_input.text(),
                 "washout": self.washout_input.text(),
                 "wing_type": self.wing_type_combo.currentText(),
+                "cut_mode": self.cut_mode_combo.currentText(),
+                "lightning_holes": self.lightning_holes_input.toPlainText(),
+                "spars": self.spars_input.toPlainText(),
                 "current_project_path": self.settings_manager.get_current_project_path() or ""
             }
             self.settings_manager.save_settings(settings)
@@ -1022,6 +1077,9 @@ class MainWindow(QMainWindow):
             self.root_offset_input.setText(settings.get("root_offset", str(config.DEFAULT_ROOT_OFFSET)))
             self.washout_input.setText(settings.get("washout", str(config.DEFAULT_TIP_WASHOUT)))
             self.wing_type_combo.setCurrentText(settings.get("wing_type", config.DEFAULT_WING_TYPE))
+            self.cut_mode_combo.setCurrentText(settings.get("cut_mode", config.DEFAULT_CUT_MODE))
+            self.lightning_holes_input.setPlainText(settings.get("lightning_holes", ""))
+            self.spars_input.setPlainText(settings.get("spars", ""))
             self.slider_separation_input.setText(settings.get("slider_separation", str(config.DEFAULT_SLIDER_SEPARATION)))
             self.root_offset_input.setText(settings.get("root_offset", str(config.DEFAULT_ROOT_OFFSET)))
             # Update airfoil type to refresh UI
@@ -1118,7 +1176,10 @@ class MainWindow(QMainWindow):
                 "slider_separation": self.slider_separation_input.text(),
                 "root_offset": self.root_offset_input.text(),
                 "washout": self.washout_input.text(),
-                "wing_type": self.wing_type_combo.currentText()
+                "wing_type": self.wing_type_combo.currentText(),
+                "cut_mode": self.cut_mode_combo.currentText(),
+                "lightning_holes": self.lightning_holes_input.toPlainText(),
+                "spars": self.spars_input.toPlainText(),
             }
             self.settings_manager.save_project(settings, project_name)
             self.current_project_path = current_path
@@ -1158,7 +1219,10 @@ class MainWindow(QMainWindow):
                 "slider_separation": self.slider_separation_input.text(),
                 "root_offset": self.root_offset_input.text(),
                 "washout": self.washout_input.text(),
-                "wing_type": self.wing_type_combo.currentText()
+                "wing_type": self.wing_type_combo.currentText(),
+                "cut_mode": self.cut_mode_combo.currentText(),
+                "lightning_holes": self.lightning_holes_input.toPlainText(),
+                "spars": self.spars_input.toPlainText(),
             }
             self.settings_manager.save_project(settings, project_name)
             self.status_label.setText(f"Project saved to {project_name}")
@@ -1204,6 +1268,11 @@ class MainWindow(QMainWindow):
             self.kerf_enable.setChecked(settings.get("kerf_enable", True))
             self.washout_input.setText(settings.get("washout", str(config.DEFAULT_TIP_WASHOUT)))
             self.wing_type_combo.setCurrentText(settings.get("wing_type", config.DEFAULT_WING_TYPE))
+            self.cut_mode_combo.setCurrentText(settings.get("cut_mode", config.DEFAULT_CUT_MODE))
+            self.lightning_holes_input.setPlainText(settings.get("lightning_holes", ""))
+            self.spars_input.setPlainText(settings.get("spars", ""))
+            self.slider_separation_input.setText(settings.get("slider_separation", str(config.DEFAULT_SLIDER_SEPARATION)))
+            self.root_offset_input.setText(settings.get("root_offset", str(config.DEFAULT_ROOT_OFFSET)))
             # Update airfoil type and regenerate
             self.on_airfoil_type_changed(self.airfoil_type.currentText())
             self.status_label.setText(f"Project loaded from {project_name}")
