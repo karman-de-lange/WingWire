@@ -1,4 +1,4 @@
-"""Minimal PySide6 GUI for FoamCutter."""
+"""Older WingWire window."""
 import sys
 import math
 import time
@@ -83,7 +83,7 @@ class CollapsibleSection(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("FoamCutter - Professional CNC Wing Generator")
+        self.setWindowTitle("WingWire")
         self.setMinimumSize(config.WINDOW_MIN_WIDTH, config.WINDOW_MIN_HEIGHT)
         self.current_project_path = None
         self.desired_root_points = None
@@ -1391,23 +1391,23 @@ def main():
     # Set core application identity *before* creating QApplication.
     # This is important for macOS to influence the menu bar / process name.
     from PySide6.QtCore import QCoreApplication
-    QCoreApplication.setApplicationName("FoamCutter")
-    QCoreApplication.setOrganizationName("FoamCutter")
+    QCoreApplication.setApplicationName("WingWire")
+    QCoreApplication.setOrganizationName("WingWire")
 
     # macOS-specific hack: try to set the process name early
     # (affects menu bar and App Switcher when running via python)
     try:
         import ctypes
-        ctypes.CDLL(None).setprogname(b"FoamCutter")
+        ctypes.CDLL(None).setprogname(b"WingWire")
     except Exception:
         pass
 
     app = QApplication(sys.argv)
 
     # Set display name on the QApplication instance
-    app.setApplicationName("FoamCutter")
-    app.setApplicationDisplayName("FoamCutter")
-    app.setOrganizationName("FoamCutter")
+    app.setApplicationName("WingWire")
+    app.setApplicationDisplayName("WingWire")
+    app.setOrganizationName("WingWire")
 
     # Force light appearance (removes macOS dark mode / dark theme)
     app.setStyle("Fusion")

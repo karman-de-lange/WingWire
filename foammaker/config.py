@@ -1,4 +1,4 @@
-"""Configuration constants for FoamCutter application."""
+"""Configuration constants for the older WingWire window."""
 
 # UI Default Values
 DEFAULT_FEEDRATE = 200.0

@@ -11,7 +11,7 @@ import matplotlib
 matplotlib.use("QtAgg")
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT
 from matplotlib.figure import Figure
-from PySide6.QtCore import QCoreApplication, Qt, QTimer
+from PySide6.QtCore import QCoreApplication, QEvent, Qt, QTimer
 from PySide6.QtGui import QAction, QColor, QKeySequence, QPalette
 from PySide6.QtWidgets import (
     QApplication,
@@ -34,7 +34,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from . import APP_NAME
 from .draw import draw_cnc_path, draw_face, draw_machine_3d, set_equal_scale
+from .history import EditHistory, redo_title, restored_text, undo_title
 from .model import MODE_BOTTOM, MODE_CORE, MODE_LABELS, MODE_TOP, JobSpec
 from .plan import plan_job
 from .projects import ProjectDocument, dump_project, load_document, project_files
@@ -45,7 +47,7 @@ SETTINGS_PATH = Path(__file__).resolve().parents[1] / "wingcut_settings.json"
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("FoamCutter")
+        self.setWindowTitle(APP_NAME)
         self.resize(1280, 820)
         self._loading = True
         self._plan = None
@@ -55,8 +57,7 @@ class MainWindow(QMainWindow):
         self._view_zoom = 1.0
         self._syncing_scale = False
         self._project_path: str | None = None
-        self._project_legacy = False
-        self._project_notes: list[str] = []
+        self._history = EditHistory()
         self._build()
         self._load_settings()
         self._fill_projects()
@@ -65,8 +66,14 @@ class MainWindow(QMainWindow):
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self._rebuild)
+        self._undo_timer = QTimer(self)
+        self._undo_timer.setSingleShot(True)
+        self._undo_timer.timeout.connect(self._commit_gesture)
         self._connect()
         self._rebuild()
+        self._history.reset(self._capture())
+        self._undo_timer.stop()
+        self._refresh_undo_actions()
 
     def _build(self) -> None:
         self.source = QComboBox()
@@ -227,6 +234,16 @@ class MainWindow(QMainWindow):
         row.addWidget(save_btn)
         row.addWidget(save_as_btn)
         layout.addLayout(row)
+        edits = QHBoxLayout()
+        self.undo_btn = QPushButton("Undo")
+        self.redo_btn = QPushButton("Redo")
+        self.undo_btn.setToolTip("Put back the number you just changed. ⌘Z does the same.")
+        self.redo_btn.setToolTip("Apply that change again. ⇧⌘Z does the same.")
+        self.undo_btn.clicked.connect(self._undo)
+        self.redo_btn.clicked.connect(self._redo)
+        edits.addWidget(self.undo_btn)
+        edits.addWidget(self.redo_btn)
+        layout.addLayout(edits)
         return box
 
     def _build_menu(self) -> None:
@@ -243,6 +260,20 @@ class MainWindow(QMainWindow):
         file_menu.addAction(open_action)
         file_menu.addAction(save_action)
         file_menu.addAction(save_as_action)
+
+        edit_menu = self.menuBar().addMenu("Edit")
+        self.undo_action = QAction("Undo", self)
+        self.undo_action.setShortcut(QKeySequence.Undo)
+        self.undo_action.setShortcutContext(Qt.ApplicationShortcut)
+        self.undo_action.setMenuRole(QAction.MenuRole.NoRole)
+        self.undo_action.triggered.connect(self._undo)
+        self.redo_action = QAction("Redo", self)
+        self.redo_action.setShortcut(QKeySequence.Redo)
+        self.redo_action.setShortcutContext(Qt.ApplicationShortcut)
+        self.redo_action.setMenuRole(QAction.MenuRole.NoRole)
+        self.redo_action.triggered.connect(self._redo)
+        edit_menu.addAction(self.undo_action)
+        edit_menu.addAction(self.redo_action)
 
     def _airfoil_box(self) -> QGroupBox:
         box = QGroupBox("Airfoil")
@@ -267,13 +298,17 @@ class MainWindow(QMainWindow):
 
     def _cut_box(self) -> QGroupBox:
         box = QGroupBox("Cut")
-        form = QFormLayout(box)
-        form.addRow("Job", self.mode)
-        form.addRow(self.mode_help)
+        layout = QVBoxLayout(box)
+        job = QFormLayout()
+        job.addRow("Job", self.mode)
+        layout.addLayout(job)
+        layout.addWidget(self.mode_help)
+        form = QFormLayout()
         form.addRow("Kerf mm", self.kerf)
         form.addRow("Front gap mm", self.front_gap)
         form.addRow("Back land mm", self.te_margin)
         form.addRow("Front foam mm", self.le_margin)
+        layout.addLayout(form)
         return box
 
     def _machine_box(self) -> QGroupBox:
@@ -305,13 +340,139 @@ class MainWindow(QMainWindow):
             self.feed, self.warmup,
         ):
             spin.valueChanged.connect(self._schedule)
+            spin.installEventFilter(self)
+        for widget in (self.source, self.side, self.mode, self.naca, self.dat_path, self.auto_width):
+            widget.installEventFilter(self)
         self._on_source()
         self._on_auto_width(self.auto_width.isChecked())
+
+    def eventFilter(self, watched, event) -> bool:
+        # Focus moving to another box closes the previous scroll, which is already in the form.
+        if event.type() == QEvent.Type.FocusIn and not self._loading and self._history.pending is not None:
+            self._commit_gesture()
+        return super().eventFilter(watched, event)
 
     def _schedule(self, *_args) -> None:
         if self._loading:
             return
+        self._note_user_edit()
         self._timer.start(60)
+
+    def _note_user_edit(self) -> None:
+        self._history.note()
+        self._undo_timer.start(700)
+        self._refresh_undo_actions()
+
+    def _commit_gesture(self) -> None:
+        self._undo_timer.stop()
+        if self._history.baseline is None:
+            return
+        self._history.commit(self._capture())
+        self._refresh_undo_actions()
+
+    def _capture(self) -> dict:
+        return {
+            "project_path": self._project_path,
+            "source": self.source.currentData(),
+            "naca": self.naca.text().strip(),
+            "dat_path": self.dat_path.text().strip(),
+            "points": self.points.value(),
+            "side": self.side.currentData(),
+            "root_chord": self.root_chord.value(),
+            "tip_chord": self.tip_chord.value(),
+            "span": self.span.value(),
+            "washout": self.washout.value(),
+            "root_thick": self.root_thick.value(),
+            "tip_thick": self.tip_thick.value(),
+            "mode": self.mode.currentData(),
+            "kerf": self.kerf.value(),
+            "front_gap": self.front_gap.value(),
+            "te_margin": self.te_margin.value(),
+            "le_margin": self.le_margin.value(),
+            "foam_height": self.foam_height.value(),
+            "foam_width": self.foam_width.value(),
+            "auto_width": self.auto_width.isChecked(),
+            "tower": self.tower.value(),
+            "root_offset": self.root_offset.value(),
+            "feed": self.feed.value(),
+            "warmup": self.warmup.value(),
+        }
+
+    def _undo(self) -> None:
+        focus = QApplication.focusWidget()
+        if focus in (self.naca, self.dat_path) and focus.isUndoAvailable():
+            focus.undo()
+            return
+        self._undo_timer.stop()
+        current = self._capture()
+        pair = self._history.undo_pair(current)
+        state = self._history.undo(current)
+        if state is None:
+            self._refresh_undo_actions()
+            return
+        self._restore(state)
+        if pair is not None:
+            self.statusBar().showMessage(restored_text(pair[0], pair[1]), 6000)
+        self._refresh_undo_actions()
+
+    def _redo(self) -> None:
+        focus = QApplication.focusWidget()
+        if focus in (self.naca, self.dat_path) and focus.isRedoAvailable():
+            focus.redo()
+            return
+        self._undo_timer.stop()
+        current = self._capture()
+        state = self._history.redo(current)
+        if state is None:
+            self._refresh_undo_actions()
+            return
+        self._restore(state)
+        self.statusBar().showMessage(restored_text(state, current), 6000)
+        self._refresh_undo_actions()
+
+    def _restore(self, state: dict) -> None:
+        self._loading = True
+        self._project_path = state.get("project_path")
+        self._set_combo(self.source, state["source"])
+        self.naca.setText(state["naca"])
+        self.dat_path.setText(state["dat_path"])
+        self.points.setValue(state["points"])
+        self._set_combo(self.side, state["side"])
+        self.root_chord.setValue(state["root_chord"])
+        self.tip_chord.setValue(state["tip_chord"])
+        self.span.setValue(state["span"])
+        self.washout.setValue(state["washout"])
+        self.root_thick.setValue(state["root_thick"])
+        self.tip_thick.setValue(state["tip_thick"])
+        self._set_combo(self.mode, state["mode"])
+        self.kerf.setValue(state["kerf"])
+        self.front_gap.setValue(state["front_gap"])
+        self.te_margin.setValue(state["te_margin"])
+        self.le_margin.setValue(state["le_margin"])
+        self.foam_height.setValue(state["foam_height"])
+        self.foam_width.setValue(state["foam_width"])
+        self.auto_width.setChecked(state["auto_width"])
+        self.tower.setValue(state["tower"])
+        self.root_offset.setValue(state["root_offset"])
+        self.feed.setValue(state["feed"])
+        self.warmup.setValue(state["warmup"])
+        self._title()
+        self._fill_projects()
+        self._loading = False
+        self._rebuild()
+
+    def _refresh_undo_actions(self) -> None:
+        if not hasattr(self, "undo_action"):
+            return
+        current = self._capture()
+        undo = self._history.undo_pair(current)
+        redo = self._history.redo_pair(current)
+        self.undo_action.setEnabled(undo is not None)
+        self.undo_btn.setEnabled(undo is not None)
+        self.undo_action.setText("Undo" if undo is None else undo_title(*undo))
+        self.redo_action.setEnabled(redo is not None)
+        self.redo_btn.setEnabled(redo is not None)
+        self.redo_action.setText("Redo" if redo is None else redo_title(*redo))
 
     def _on_source(self, *_args) -> None:
         is_file = self.source.currentData() == "file"
@@ -376,6 +537,9 @@ class MainWindow(QMainWindow):
             self._loading = True
             self.foam_width.setValue(plan.foam_width)
             self._loading = False
+            fitted = self._history.baseline
+            if fitted is not None and self._history.pending is None:
+                fitted["foam_width"] = self.foam_width.value()
         self._set_mode_help(spec.mode)
         self._redraw()
 
@@ -472,9 +636,7 @@ class MainWindow(QMainWindow):
         return plan.root, plan.tip, "X/Y side — root", "A/Z side — tip"
 
     def _show_summary(self, text: str, *, warning: bool) -> None:
-        lines = [text] if text else []
-        lines.extend(self._project_notes)
-        self.summary.setText("\n".join(lines))
+        self.summary.setText(text)
         self.summary.setStyleSheet("color: #9b2c2c;" if warning else "color: #243039;")
 
     def _set_mode_help(self, mode: str) -> None:
@@ -513,18 +675,7 @@ class MainWindow(QMainWindow):
         if not self._project_path:
             self._save_project_as()
             return
-        if self._project_legacy and not self._confirm_legacy_save(Path(self._project_path)):
-            return
         self._write_project(Path(self._project_path))
-
-    def _confirm_legacy_save(self, path: Path) -> bool:
-        box = QMessageBox(self)
-        box.setWindowTitle("Save Project")
-        box.setText(f"Saving rewrites {path.stem} in the current project format.")
-        save = box.addButton("Save", QMessageBox.AcceptRole)
-        box.addButton(QMessageBox.Cancel)
-        box.exec()
-        return box.clickedButton() is save
 
     def _save_project_as(self) -> None:
         start = self._project_path or str(SETTINGS_PATH.parent / "projects" / "wing.json")
@@ -543,8 +694,6 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Save Project", str(exc))
             return
         self._project_path = str(path.resolve())
-        self._project_legacy = False
-        self._project_notes = []
         self._title()
         self._fill_projects()
         self._save_settings(self._spec())
@@ -577,18 +726,21 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Open Project", str(exc))
             self._fill_projects()
             return
+        previous = None
+        if self._history.baseline is not None:
+            self._commit_gesture()
+            previous = self._capture()
         self._loading = True
         self._project_path = str(path.resolve())
-        self._project_legacy = document.legacy
         self._apply_document(document)
         self._fill_projects()
         self._title()
         self._loading = False
         self._rebuild()
-        message = f"Opened {path.stem}"
-        if document.notes:
-            message = f"{message}. {' '.join(document.notes)}"
-        self.statusBar().showMessage(message, 12000)
+        if previous is not None:
+            self._history.replace(previous, self._capture())
+        self._refresh_undo_actions()
+        self.statusBar().showMessage(f"Opened {path.stem}", 5000)
 
     def _fill_projects(self) -> None:
         current = self._project_path
@@ -608,9 +760,9 @@ class MainWindow(QMainWindow):
 
     def _title(self) -> None:
         if self._project_path:
-            self.setWindowTitle(f"FoamCutter — {Path(self._project_path).stem}")
+            self.setWindowTitle(f"{APP_NAME} — {Path(self._project_path).stem}")
         else:
-            self.setWindowTitle("FoamCutter")
+            self.setWindowTitle(APP_NAME)
 
     def _apply_document(self, document: ProjectDocument) -> None:
         spec = document.spec
@@ -642,7 +794,6 @@ class MainWindow(QMainWindow):
             self._set_combo(self.view, document.view)
         if document.show_travel is not None:
             self.show_travel.setChecked(document.show_travel)
-        self._project_notes = list(document.notes)
         self._set_mode_help(spec.mode)
 
     def _save_settings(self, spec: JobSpec) -> None:
@@ -678,9 +829,7 @@ class MainWindow(QMainWindow):
                 saved = load_document(json.loads(project.read_text()))
             except (OSError, json.JSONDecodeError, TypeError, ValueError):
                 self._project_path = None
-                self._project_legacy = False
             else:
-                self._project_legacy = saved.legacy
                 self._apply_document(saved)
         else:
             self._project_path = None
@@ -692,7 +841,8 @@ class MainWindow(QMainWindow):
 
     @staticmethod
     def _style_help(label: QLabel) -> None:
-        label.setStyleSheet("color: #5c6770;")
+        label.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+        label.setStyleSheet("color: #5c6770; padding: 2px 0 6px 0;")
 
     @staticmethod
     def _mm(value: float, *, minimum: float = 0, maximum: float = 5000, step: float = 1, decimals: int = 1) -> QDoubleSpinBox:
@@ -714,15 +864,15 @@ class MainWindow(QMainWindow):
 
 
 def main() -> None:
-    QCoreApplication.setApplicationName("FoamCutter")
-    QCoreApplication.setOrganizationName("FoamCutter")
+    QCoreApplication.setApplicationName(APP_NAME)
+    QCoreApplication.setOrganizationName(APP_NAME)
     try:
         import ctypes
-        ctypes.CDLL(None).setprogname(b"FoamCutter")
+        ctypes.CDLL(None).setprogname(APP_NAME.encode())
     except (OSError, AttributeError):
         pass
     app = QApplication(sys.argv)
-    app.setApplicationDisplayName("FoamCutter")
+    app.setApplicationDisplayName(APP_NAME)
     app.setStyle("Fusion")
     palette = QPalette()
     palette.setColor(QPalette.Window, QColor("#f4f4f4"))

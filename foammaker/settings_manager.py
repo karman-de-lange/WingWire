@@ -1,4 +1,4 @@
-"""Settings and project management for FoamCutter application."""
+"""Settings and project files for the older WingWire window."""
 import json
 from pathlib import Path
 from . import config

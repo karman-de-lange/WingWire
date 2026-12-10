@@ -1,4 +1,4 @@
-"""Simulation manager for FoamCutter application."""
+"""Cut simulation for the older WingWire window."""
 
 import math
 import time

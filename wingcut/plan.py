@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from . import APP_NAME
 from .airfoil import load_dat, naca4, thickness_fraction
 from .cutting import build_face, place_surface
 from .gcode import build_moves, format_program
@@ -54,7 +55,7 @@ def plan_job(spec: JobSpec) -> CutPlan:
     warnings = _warnings(spec, width, root, tip)
     summary = _summary(spec, foil, root, tip)
     comments = [
-        f"FoamCutter {MODE_LABELS[spec.mode]} {foil.name}",
+        f"{APP_NAME} {MODE_LABELS[spec.mode]} {foil.name}",
         f"root {spec.root_chord:.1f} tip {spec.tip_chord:.1f} span {spec.span:.1f} washout {spec.washout:.2f}",
         f"kerf {spec.kerf:.2f} mm, front gap {spec.front_gap:.2f} mm, back land {spec.te_margin:.1f} mm",
         _side_comment(spec),

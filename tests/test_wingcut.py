@@ -298,11 +298,11 @@ def test_tower_geometry_is_reported_instead_of_a_traceback():
     assert "towers" in plan.error.lower() or "room" in plan.error.lower()
 
 
-def test_old_project_files_open_without_being_rewritten():
+def test_project_files_open_with_the_wing_numbers():
     flying_path = ROOT / "projects" / "FlyingWing.json"
     before = flying_path.read_text()
     flying = load_document(json.loads(before))
-    assert flying.legacy
+    assert flying.legacy is False
     assert flying.spec.source == "file"
     assert flying.spec.root_chord == 262
     assert flying.spec.tip_chord == 165
@@ -313,21 +313,23 @@ def test_old_project_files_open_without_being_rewritten():
     assert flying.spec.tower_separation == 900
     assert flying.spec.root_offset == 150
     assert flying.spec.foam_width == 400
-    assert flying.spec.foam_height == 30
+    assert flying.spec.foam_height == 50
     assert flying.spec.feed == 40
-    assert flying.spec.points == 100
+    assert flying.spec.points == 108
+    assert flying.spec.root_thickness_pct == 8
     assert flying.spec.te_margin == 15
     assert flying.auto_width is False
     assert Path(flying.spec.dat_path).name == "k3.dat"
     assert Path(flying.spec.dat_path).is_file()
     assert flying.spec.side == "left"
-    assert not any("turn the blank" in note.lower() for note in flying.notes)
     flying_plan = plan_job(flying.spec)
     assert flying_plan.error is None
     assert flying_plan.side == "left"
     assert flying_path.read_text() == before
+    assert "old file" not in before.lower()
 
     other = load_document(json.loads((ROOT / "projects" / "test.json").read_text()))
+    assert other.legacy is False
     assert Path(other.spec.dat_path).name == "mh45_Lednicer.DAT"
     assert other.spec.kerf == 0
     assert other.spec.tower_separation == 900
@@ -336,11 +338,10 @@ def test_old_project_files_open_without_being_rewritten():
     assert other.spec.foam_height == 40
 
     short = load_document(json.loads((ROOT / "projects" / "Test123.json").read_text()))
+    assert short.legacy is False
     assert short.spec.span == 100
     assert short.spec.tower_separation == 900
     assert short.spec.foam_width == 300
-    assert any("900" in note for note in short.notes)
-    assert any("200" in note for note in short.notes)
     assert plan_job(short.spec).error is None
 
 
@@ -380,6 +381,21 @@ def test_legacy_kerf_units_and_cut_mode():
     })
     assert abs(inches.spec.kerf - 2.54) < 1e-9
     assert inches.spec.mode == "top"
+    shifted = load_document({
+        "airfoil_type": "File-based",
+        "selected_dat": "k3.dat",
+        "offset_y": "3",
+        "offset_z": "3",
+        "span_length": "600",
+        "foam_depth": "200",
+        "wire_length": "15",
+        "wing_type": "Left",
+    })
+    assert shifted.legacy is True
+    assert shifted.spec.span == 600
+    assert shifted.spec.tower_separation == 900
+    assert shifted.spec.side == "left"
+    assert Path(shifted.spec.dat_path).name == "k3.dat"
 
 
 def test_window_lists_flying_wing_and_opens_it(tmp_path, monkeypatch):
@@ -416,8 +432,8 @@ def test_window_lists_flying_wing_and_opens_it(tmp_path, monkeypatch):
         assert window.span.value() == 600
         assert window.mode.currentData() == "core"
         assert window.side.currentData() == "left"
-        assert window.windowTitle() == "FoamCutter — FlyingWing"
-        assert window._project_legacy is True
+        assert window.windowTitle() == "WingWire — FlyingWing"
+        assert "old file" not in window.summary.text().lower()
         assert "left wing" in window.summary.text().lower()
         saved = tmp_path / "CopiedWing.json"
         window._write_project(saved)
@@ -426,5 +442,73 @@ def test_window_lists_flying_wing_and_opens_it(tmp_path, monkeypatch):
         assert copy.spec.root_chord == 262
         assert copy.spec.tip_chord == 165
         assert flying_path.read_bytes() == before
+        assert "Undo" in menu_titles or window.undo_action.text().startswith("Undo")
+    finally:
+        window.close()
+
+
+def test_scroll_burst_is_one_undo_step():
+    from wingcut.history import EditHistory, restored_text
+
+    history = EditHistory()
+    start = {"root_chord": 200.0, "span": 600.0, "auto_width": True, "foam_width": 227.0}
+    history.reset(start)
+    fitted = {"root_chord": 200.0, "span": 600.0, "auto_width": True, "foam_width": 250.0}
+    history.note()
+    assert history.commit(fitted) is False
+    history.note()
+    history.note()
+    end = {"root_chord": 209.0, "span": 600.0, "auto_width": True, "foam_width": 260.0}
+    assert history.commit(end)
+    assert len(history.past) == 1
+    assert history.past[0]["root_chord"] == 200
+    assert restored_text(start, end) == "Root chord is 200 mm again."
+    assert history.undo(end)["root_chord"] == 200
+    assert history.redo({"root_chord": 200.0, "auto_width": True, "foam_width": 227.0})["root_chord"] == 209
+    history.note()
+    assert history.commit({"root_chord": 180.0, "span": 600.0, "auto_width": True, "foam_width": 200.0})
+    assert history.future == []
+
+
+def test_undo_puts_back_the_number_before_a_scroll(tmp_path, monkeypatch):
+    import pytest
+    pytest.importorskip("PySide6")
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+
+    import wingcut.app as appmod
+
+    monkeypatch.setattr(appmod, "SETTINGS_PATH", tmp_path / "wingcut_settings.json")
+    QApplication.instance() or QApplication([])
+    window = appmod.MainWindow()
+    try:
+        assert window.undo_btn.isEnabled() is False
+        window.view.setCurrentIndex(2)
+        assert window.undo_btn.isEnabled() is False
+        original = window.root_chord.value()
+        window.root_chord.setValue(original + 5)
+        window.root_chord.setValue(original + 9)
+        assert window.undo_action.text() == "Undo Root chord"
+        window._undo()
+        assert window.root_chord.value() == original
+        assert window.statusBar().currentMessage() == f"Root chord is {original:g} mm again."
+        window._redo()
+        assert window.root_chord.value() == original + 9
+
+        window.span.setValue(500)
+        window._commit_gesture()
+        window.span.setValue(400)
+        window._undo()
+        assert window.span.value() == 500
+        window._undo()
+        assert window.span.value() == 600
+
+        window.root_chord.setValue(180)
+        window._commit_gesture()
+        window.project.setCurrentIndex(window.project.findText("FlyingWing"))
+        assert window.root_chord.value() == 262
+        window._undo()
+        assert window.root_chord.value() == 180
+        assert window.windowTitle() == "WingWire"
     finally:
         window.close()

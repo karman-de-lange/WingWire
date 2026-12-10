@@ -1,12 +1,12 @@
 """Named wing projects.
 
-Older FoamCutter files in ``projects/`` use a different set of keys. Opening one
-translates those keys. Saving writes the current job, and only when asked.
+Saving writes the current job, and only when asked. An older key set still
+opens, with the wing numbers carried across and nothing said about the file.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 from .model import JobSpec
@@ -34,7 +34,6 @@ class ProjectDocument:
     le_margin: float
     view: str | None = None
     show_travel: bool | None = None
-    notes: list[str] = field(default_factory=list)
     legacy: bool = False
 
 
@@ -117,7 +116,6 @@ def _is_legacy(data: dict) -> bool:
 
 
 def _load_legacy(data: dict, repo: Path) -> ProjectDocument:
-    notes: list[str] = []
     kind = str(data.get("airfoil_type", "")).strip().lower()
     if kind.startswith("naca"):
         source = "naca"
@@ -126,9 +124,9 @@ def _load_legacy(data: dict, repo: Path) -> ProjectDocument:
     else:
         source = "naca"
 
-    span = _legacy_span(data, notes)
+    span = _legacy_span(data)
     root_offset = _num(data, "root_offset", 150.0)
-    tower = _legacy_tower(data, span, root_offset, notes)
+    tower = _legacy_tower(data, span, root_offset)
     foam_width = _optional(data, "foam_width")
     auto_width = foam_width is None or foam_width <= 0
     kerf = _legacy_kerf(data)
@@ -161,27 +159,23 @@ def _load_legacy(data: dict, repo: Path) -> ProjectDocument:
         warmup_s=5.0,
         side=_legacy_side(data),
     )
-    _legacy_notes(data, te_margin, notes)
     return ProjectDocument(
         spec=spec,
         auto_width=auto_width,
         le_margin=15.0,
-        notes=notes,
         legacy=True,
     )
 
 
-def _legacy_span(data: dict, notes: list[str]) -> float:
+def _legacy_span(data: dict) -> float:
     span = _optional(data, "span_length")
     depth = _optional(data, "foam_depth")
     if span is None:
         return 600.0 if depth is None else depth
-    if depth is not None and abs(depth - span) > 0.1:
-        notes.append(f"Old block depth was {depth:g} mm. Span here is {span:g} mm.")
     return span
 
 
-def _legacy_tower(data: dict, span: float, root_offset: float, notes: list[str]) -> float:
+def _legacy_tower(data: dict, span: float, root_offset: float) -> float:
     slider = _optional(data, "slider_separation")
     if slider is not None and slider > 0:
         return slider
@@ -190,10 +184,6 @@ def _legacy_tower(data: dict, span: float, root_offset: float, notes: list[str])
         return wire
     if wire is not None and wire > span:
         return wire
-    if wire is not None:
-        notes.append(f"Old wire length {wire:g} mm is not the tower gap. Tower separation is 900 mm.")
-    else:
-        notes.append("Tower separation was not in this file. Using 900 mm.")
     return 900.0
 
 
@@ -214,25 +204,6 @@ def _legacy_side(data: dict) -> str:
     if side == "left":
         return "left"
     return "right"
-
-
-def _legacy_notes(data: dict, te_margin: float, notes: list[str]) -> None:
-    offset_y = _optional(data, "offset_y") or 0.0
-    offset_z = _optional(data, "offset_z") or 0.0
-    if abs(offset_y) > 0.05 or abs(offset_z) > 0.05:
-        notes.append(
-            f"The old file shifted the root section by {offset_y:g} mm and the tip by {offset_z:g} mm. "
-            "Those shifts are not applied. The section sits in the middle of the block."
-        )
-    offset_a = _optional(data, "offset_a")
-    if offset_a is not None and abs(offset_a - te_margin) > 0.05:
-        notes.append(
-            f"The old tip back offset was {offset_a:g} mm. Both faces use the back land of {te_margin:g} mm."
-        )
-    holes = str(data.get("lightning_holes", "")).strip()
-    spars = str(data.get("spars", "")).strip()
-    if holes or spars:
-        notes.append("Lightning holes and spars from the old file are not in this cut.")
 
 
 def _num(data: dict, key: str, default: float) -> float:

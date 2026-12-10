@@ -1,4 +1,4 @@
-"""Airfoil plotting utilities for FoamCutter."""
+"""Airfoil plots for the older WingWire window."""
 from matplotlib.figure import Figure
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
 from mpl_toolkits.mplot3d import Axes3D
