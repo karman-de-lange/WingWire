@@ -64,6 +64,10 @@ def load_dat(path: str | Path, n: int = 80) -> Airfoil:
     """Read a Selig or Lednicer .dat file and resample it to n stations."""
     file = Path(path)
     if not file.is_file():
+        bundled = Path(__file__).resolve().parents[1] / "Airfoils" / file.name
+        if bundled.is_file():
+            file = bundled
+    if not file.is_file():
         raise FileNotFoundError(f"Airfoil file not found: {file}")
     lines = file.read_text(errors="replace").splitlines()
     name = file.stem

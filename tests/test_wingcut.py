@@ -68,11 +68,11 @@ def test_naca_0012_and_bad_code():
 
 
 def test_dat_files_and_selig(tmp_path):
-    clark = load_dat(ROOT / "clark_y.dat", 40)
+    clark = load_dat(ROOT / "Airfoils" / "clark_y.dat", 40)
     assert clark.upper[0][0] == 0.0
     assert clark.upper[-1][0] == 1.0
     assert sum(y for _, y in clark.upper) > sum(y for _, y in clark.lower)
-    k3 = load_dat(ROOT / "k3.dat", 50)
+    k3 = load_dat(ROOT / "Airfoils" / "k3.dat", 50)
     assert len(k3.upper) == 50 and len(k3.lower) == 50
     mh = load_dat(ROOT / "Airfoils" / "mh45_Lednicer.DAT", 30)
     assert mh.upper[len(mh.upper) // 3][1] > mh.lower[len(mh.lower) // 3][1]

@@ -2,6 +2,7 @@
 from typing import List, Tuple, Optional
 import math
 import re
+from pathlib import Path
 import numpy as np
 from . import config
 
@@ -69,6 +70,11 @@ def load_airfoil_from_dat(path: str) -> tuple[List[Tuple[float, float]], List[Tu
     """Load airfoil coordinates from a .dat file.
     Assumes format: first line name, then x y pairs.
     Splits into upper and lower surfaces assuming upper from TE to LE, lower from LE to TE."""
+    file = Path(path)
+    if not file.is_file():
+        bundled = Path(__file__).resolve().parents[1] / "Airfoils" / file.name
+        if bundled.is_file():
+            path = str(bundled)
     try:
         upper = []
         lower = []
