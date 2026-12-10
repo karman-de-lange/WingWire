@@ -24,7 +24,7 @@ class SimulationManager:
         self.full_tip_xlim = None
         self.full_tip_ylim = None
 
-    def start_simulation(self, gcode_text, scale, foam_width, foam_height):
+    def start_simulation(self, gcode_text, scale, foam_width, foam_height, wing_type: str = "Right"):
         if self.state == 'running':
             return
         try:
@@ -40,8 +40,11 @@ class SimulationManager:
         self.scale = scale
 
         if self.points:
-            root_points = [(x, y) for x, y, z, a, t in self.points]
-            tip_points = [(a, z) for x, y, z, a, t in self.points]
+            root_path, tip_path = gcodegen.foam_face_paths_from_move_points(
+                self.points, wing_type=wing_type,
+            )
+            root_points = [(x, y) for x, y, _t in root_path]
+            tip_points = [(x, y) for x, y, _t in tip_path]
             if root_points:
                 x_root, y_root = zip(*root_points)
                 self.full_root_xlim = (min(list(x_root) + [0, foam_width]), max(list(x_root) + [0, foam_width]))

@@ -840,7 +840,7 @@ def circle(diameter: float, num_points: int = 64, feedrate: float = config.POLYL
     lines.append(f"(Circle: diameter={diameter:.1f}mm, {num_points} points, kerf={kerf:.3f}mm)")
     center_y = radius
     start_x = 0
-    start_y,start_z = center_y 
+    start_y = start_z = center_y 
     start_a = 0
     #Go to home
     lines.append(f"G0 X0 Y0 Z0 A0")
@@ -966,9 +966,10 @@ def _prepare_foam_face_profiles(
 def prepare_display_profiles(root_chord, root_thickness, tip_chord, tip_thickness, foam_height, *, dat_path=None, naca_code=None, num_points=100, offset_x=0.0, offset_y=0.0, offset_z=0.0, offset_a=0.0, slider_separation=900.0, root_offset=150.0, foam_depth=600.0, washout=0.0, wing_type="Right", cut_mode=CUT_MODE_FULL, upper=None, lower=None):
     """Nominal finished part at each foam face.
 
-    For Left wing the root/tip places are swapped (to match carriage swap in G-code).
+    Root stays the root profile and tip stays the tip profile for both wing sides.
+    Wing side only changes which machine carriage cuts which face.
     """
-    r, t = _prepare_foam_face_profiles(
+    return _prepare_foam_face_profiles(
         root_chord, root_thickness, tip_chord, tip_thickness, foam_height,
         dat_path=dat_path, naca_code=naca_code, num_points=num_points,
         offset_x=offset_x, offset_y=offset_y, offset_z=offset_z, offset_a=offset_a,
@@ -976,9 +977,6 @@ def prepare_display_profiles(root_chord, root_thickness, tip_chord, tip_thicknes
         washout=washout, wing_type=wing_type, cut_mode=cut_mode,
         upper=upper, lower=lower, kerf=0.0, machine_space=False,
     )
-    if wing_type == "Left":
-        r, t = t, r
-    return r, t
 
 
 def prepare_machine_carriage_profiles(root_chord, root_thickness, tip_chord, tip_thickness, foam_height, *, dat_path=None, naca_code=None, num_points=100, offset_x=0.0, offset_y=0.0, offset_z=0.0, offset_a=0.0, slider_separation=900.0, root_offset=150.0, foam_depth=600.0, washout=0.0, wing_type="Right", cut_mode=CUT_MODE_FULL, upper=None, lower=None, kerf=0.0):
@@ -1023,8 +1021,6 @@ def prepare_toolpath_profiles(root_chord, root_thickness, tip_chord, tip_thickne
         upper=upper, lower=lower, kerf=kerf,
     )
     tool_root, tool_tip = map_toolpath_to_foam_faces(machine_root, machine_tip, wing_type=wing_type)
-    if wing_type == "Left":
-        tool_root, tool_tip = tool_tip, tool_root
     if not align_to_workpiece:
         return tool_root, tool_tip
     work_root, work_tip = prepare_display_profiles(
@@ -1085,28 +1081,27 @@ def gcode_cut_paths_for_foam_faces(
     *,
     wing_type: str = "Right",
 ) -> Tuple[List[Tuple[float, float, str]], List[Tuple[float, float, str]]]:
-    """Map parsed G-code axes to root/tip foam-face plot panels.
+    """Map parsed G-code axes onto root/tip foam-face plot panels.
 
-    Always direct: xy -> root panel, az -> tip panel.
-    (Left wing G-code content is already swapped by the generator.)
+    Left-wing G-code writes the geometric root on A/Z and the geometric tip on X/Y,
+    so those panels swap when wing_type is Left.
     """
-    xy_path, az_path = foam_face_paths_from_gcode(gcode)
-    return xy_path, az_path
+    return foam_face_paths_from_move_points(parse_gcode_path(gcode), wing_type=wing_type)
 
 
 def foam_face_paths_from_move_points(
     points: List[Tuple[float, float, float, float, str]],
+    wing_type: str = "Right",
 ) -> Tuple[List[Tuple[float, float, str]], List[Tuple[float, float, str]]]:
     """Map parsed move tuples to root/tip foam-face plot panels.
 
-    Always direct mapping: xy data from G-code -> root panel,
-    az data -> tip panel.
-    When G-code was generated for Left wing, the content written to X/Y vs A/Z
-    is already swapped (carriage swap), so panels automatically receive the
-    correct swapped profiles/paths for visualization.
+    Right wing: X/Y is the root face and A/Z is the tip face.
+    Left wing: the generator swaps carriages, so the panels swap too.
     """
     xy_path = [(x, y, t) for x, y, _z, _a, t in points]
     az_path = [(a, z, t) for _x, _y, z, a, t in points]
+    if wing_type == "Left":
+        return az_path, xy_path
     return xy_path, az_path
 
 

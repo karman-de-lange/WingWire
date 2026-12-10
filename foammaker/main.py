@@ -921,7 +921,9 @@ class MainWindow(QMainWindow):
             self.update_airfoil_views_with_points([])
 
             scale = config.SIM_SCALE
-            self.simulation_manager.start_simulation(gcode_text, scale, foam_width, foam_height)
+            self.simulation_manager.start_simulation(
+                gcode_text, scale, foam_width, foam_height, wing_type,
+            )
 
             self.full_root_xlim = self.simulation_manager.full_root_xlim
             self.full_root_ylim = self.simulation_manager.full_root_ylim

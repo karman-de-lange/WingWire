@@ -181,7 +181,9 @@ class AirfoilPlotter:
                 canvas.draw()
             return
 
-        root_path, tip_path = gcodegen.foam_face_paths_from_move_points(move_points)
+        root_path, tip_path = gcodegen.foam_face_paths_from_move_points(
+            move_points, wing_type=wing_type,
+        )
         panels = (
             (self.root_figure, self.root_canvas, "Root face", root_path,
              workpiece_root_points, full_root_xlim, full_root_ylim),
