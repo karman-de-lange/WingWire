@@ -126,5 +126,9 @@ dmypy.json
 # Pyre type checker
 .pyre/
 
-# Saved window numbers for the new cutter
+# Saved window numbers. The old window writes settings.json, WingWire writes wingcut_settings.json.
+settings.json
 wingcut_settings.json
+
+# Local editor state
+.grok-desktop/
