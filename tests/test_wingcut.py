@@ -258,6 +258,38 @@ def test_cnc_and_3d_views_draw():
     assert ranges[2] < ranges[1] * 0.2
     for part, span in zip(aspect, ranges):
         assert abs(part / aspect[1] - span / ranges[1]) < 1e-6
+    assert ax3._focal_length == math.inf
+
+
+def test_3d_zoom_magnifies_without_stretching_one_axis():
+    import numpy as np
+    import matplotlib
+    matplotlib.use("Agg")
+    from matplotlib.figure import Figure
+    from wingcut.draw import draw_machine_3d, set_equal_scale
+
+    plan = plan_job(_spec(root_chord=200, tip_chord=140, tower_separation=900, root_offset=150, span=600, kerf=0.8))
+    fig = Figure()
+    ax = fig.add_subplot(111, projection="3d")
+    draw_machine_3d(ax, plan, show_travel=False)
+
+    def separation(zoom):
+        set_equal_scale(ax, zoom=zoom)
+        matrix = ax.get_proj()
+
+        def project(x, y, z):
+            point = matrix @ np.array([x, y, z, 1.0])
+            return point[:3] / point[3]
+
+        height = np.linalg.norm(project(0, 400, 40) - project(0, 400, 0))
+        chord = np.linalg.norm(project(40, 400, 0) - project(0, 400, 0))
+        return height, chord
+
+    near, across = separation(1)
+    bigger, across_big = separation(2)
+    assert abs(near - across) / across < 1e-6
+    assert abs(bigger - across_big) / across_big < 1e-6
+    assert bigger > near * 1.9
 
 
 def test_tower_geometry_is_reported_instead_of_a_traceback():

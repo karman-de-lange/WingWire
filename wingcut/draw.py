@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import matplotlib
 from matplotlib.patches import Rectangle
+from matplotlib.ticker import MaxNLocator
 from mpl_toolkits.mplot3d import Axes3D  # noqa: F401  (registers the 3d projection)
 
 matplotlib.rcParams["font.family"] = "DejaVu Sans"
@@ -180,9 +181,12 @@ def draw_machine_3d(ax, plan, *, show_travel: bool) -> None:
     ax.set_ylabel("From root tower (mm)", fontsize=8)
     ax.set_zlabel("Height (mm)", fontsize=8)
     ax.set_title("Green wing, orange wire. Dark lines are the carriages.", loc="left", fontsize=11, color="#243039")
+    ax.set_proj_type("ortho")
     ax.view_init(elev=18, azim=-62)
     ax.tick_params(labelsize=7)
-    _same_scale(ax)
+    for axis in (ax.xaxis, ax.yaxis, ax.zaxis):
+        axis.set_major_locator(MaxNLocator(nbins=5))
+    set_equal_scale(ax)
 
 
 def _wireframe_block(ax, width: float, height: float, y0: float, y1: float) -> None:
@@ -227,12 +231,18 @@ def _draw_tower_travel(ax, moves, span: float, end: str) -> None:
             ax.plot([prev.a, cur.a], [span, span], [prev.z, cur.z], color="#8d99a6", lw=0.8, ls="--")
 
 
-def _same_scale(ax) -> None:
-    """One millimetre is the same length on chord, span, and height."""
+def set_equal_scale(ax, zoom: float = 1.0) -> None:
+    """One millimetre is the same length on chord, span, and height.
+
+    ``zoom`` magnifies that picture without stretching one axis.
+    """
     try:
         x0, x1 = ax.get_xlim3d()
         y0, y1 = ax.get_ylim3d()
         z0, z1 = ax.get_zlim3d()
     except Exception:
         return
-    ax.set_box_aspect((max(x1 - x0, 1.0), max(y1 - y0, 1.0), max(z1 - z0, 1.0)))
+    ax.set_box_aspect(
+        (max(x1 - x0, 1.0), max(y1 - y0, 1.0), max(z1 - z0, 1.0)),
+        zoom=max(float(zoom), 0.05),
+    )

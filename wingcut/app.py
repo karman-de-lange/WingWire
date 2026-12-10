@@ -34,7 +34,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .draw import draw_cnc_path, draw_face, draw_machine_3d
+from .draw import draw_cnc_path, draw_face, draw_machine_3d, set_equal_scale
 from .model import MODE_BOTTOM, MODE_CORE, MODE_LABELS, MODE_TOP, JobSpec
 from .plan import plan_job
 from .projects import ProjectDocument, dump_project, load_document, project_files
@@ -52,6 +52,8 @@ class MainWindow(QMainWindow):
         self._ax3d = None
         self._view_elev = None
         self._view_azim = None
+        self._view_zoom = 1.0
+        self._syncing_scale = False
         self._project_path: str | None = None
         self._project_legacy = False
         self._project_notes: list[str] = []
@@ -147,10 +149,36 @@ class MainWindow(QMainWindow):
         view_layout.addWidget(QLabel("View"))
         view_layout.addWidget(self.view)
         view_layout.addWidget(self.show_travel)
+        self.zoom_out_btn = QPushButton("−")
+        self.zoom_in_btn = QPushButton("+")
+        for button, tip in (
+            (self.zoom_out_btn, "Zoom out. The scroll wheel does the same."),
+            (self.zoom_in_btn, "Zoom in. The scroll wheel does the same."),
+        ):
+            button.setFixedWidth(28)
+            button.setToolTip(tip)
+            button.setEnabled(False)
+        self.zoom_out_btn.clicked.connect(lambda: self._zoom_3d(1 / 1.25))
+        self.zoom_in_btn.clicked.connect(lambda: self._zoom_3d(1.25))
+        view_layout.addWidget(self.zoom_out_btn)
+        view_layout.addWidget(self.zoom_in_btn)
         view_layout.addStretch(1)
         self.figure = Figure(figsize=(7, 6), dpi=100, facecolor="#f7f6f3")
         self.canvas = FigureCanvasQTAgg(self.figure)
+        self.canvas.mpl_connect("scroll_event", self._on_scroll)
         toolbar = NavigationToolbar2QT(self.canvas, self)
+
+        def home_and_reset(*args, **kwargs):
+            self._view_zoom = 1.0
+            NavigationToolbar2QT.home(toolbar, *args, **kwargs)
+            self._sync_3d_scale()
+            self.canvas.draw_idle()
+
+        toolbar.home = home_and_reset
+        home_action = toolbar._actions.get("home")
+        if home_action is not None:
+            home_action.triggered.disconnect()
+            home_action.triggered.connect(home_and_reset)
 
         right = QWidget()
         right_layout = QVBoxLayout(right)
@@ -365,6 +393,8 @@ class MainWindow(QMainWindow):
             return
         view = self.view.currentData()
         self.show_travel.setEnabled(view != "faces")
+        self.zoom_in_btn.setEnabled(view == "3d")
+        self.zoom_out_btn.setEnabled(view == "3d")
         lines = [plan.summary, self._view_caption(view)]
         if plan.warnings:
             lines.append(" ".join(plan.warnings))
@@ -375,6 +405,10 @@ class MainWindow(QMainWindow):
             draw_machine_3d(ax, plan, show_travel=self.show_travel.isChecked())
             if self._view_elev is not None and self._view_azim is not None:
                 ax.view_init(elev=self._view_elev, azim=self._view_azim)
+            set_equal_scale(ax, zoom=self._view_zoom)
+            ax.callbacks.connect("xlim_changed", self._sync_3d_scale)
+            ax.callbacks.connect("ylim_changed", self._sync_3d_scale)
+            ax.callbacks.connect("zlim_changed", self._sync_3d_scale)
             self.figure.subplots_adjust(left=0.02, right=0.98, top=0.95, bottom=0.04)
         elif view == "path":
             root_ax = self.figure.add_subplot(2, 1, 1)
@@ -403,8 +437,33 @@ class MainWindow(QMainWindow):
         if view == "path":
             return "Solid line is the feed the CNC runs. Root is X and Y. Tip is A and Z. Nothing else is drawn."
         if view == "3d":
-            return "Green is the wing in the block. Orange is the hot wire. The dark lines at the towers are the carriage paths."
+            return "Green is the wing in the block. Orange is the hot wire. Scroll or +/− to zoom. One millimetre stays the same length on every axis."
         return "Green is the foam you keep. Orange is the wire on the foam face. The pale lines on either side of it are the kerf."
+
+    def _on_scroll(self, event) -> None:
+        if self.view.currentData() != "3d" or event.inaxes is not self._ax3d:
+            return
+        if event.button == "up":
+            self._zoom_3d(1.15)
+        elif event.button == "down":
+            self._zoom_3d(1 / 1.15)
+
+    def _zoom_3d(self, factor: float) -> None:
+        if self._ax3d is None or self.view.currentData() != "3d":
+            return
+        self._view_zoom = min(8.0, max(0.5, self._view_zoom * factor))
+        self._sync_3d_scale(self._ax3d)
+        self.canvas.draw_idle()
+
+    def _sync_3d_scale(self, _ax=None) -> None:
+        ax = self._ax3d
+        if ax is None or self._syncing_scale:
+            return
+        self._syncing_scale = True
+        try:
+            set_equal_scale(ax, zoom=self._view_zoom)
+        finally:
+            self._syncing_scale = False
 
     @staticmethod
     def _tower_faces(plan):
