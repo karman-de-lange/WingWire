@@ -23,7 +23,7 @@ This is a desktop Qt app. Check a window change offscreen with `QT_QPA_PLATFORM=
 ## Layout
 
 - `wingcut/` is the current cutter. Picture and G-code come from the same foam-face numbers.
-- `projects/` holds named wings as JSON. Saving writes the wing, not the G-code.
+- `projects/` holds named wings as JSON. Saving writes the wing, not the G-code. `SparrowWingRight`, `SparrowWingLeft`, `SparrowTailRight`, `SparrowTailLeft`, and `SparrowFin` are the sample trainer. Keep them as whole cores that plan without warnings.
 - `Airfoils/` holds the `.dat` files. A bare name such as `k3.dat` is found there. Do not put airfoil files or manuals back in the repo root.
 - `docs/` holds the screenshots and `controller_manual_and_gcode.pdf`.
 - Do not commit `__pycache__`, `settings.json`, `wingcut_settings.json`, `.grok-desktop/`, or absolute paths from this machine. `settings.json` belongs to the old window.
