@@ -36,7 +36,7 @@ from PySide6.QtWidgets import (
 
 from . import APP_NAME
 from .draw import draw_cnc_path, draw_face, draw_machine_3d, set_equal_scale
-from .history import EditHistory, redo_title, restored_text, undo_title
+from .history import EditHistory, EditState, redo_title, restored_text, undo_title
 from .model import MODE_BOTTOM, MODE_CORE, MODE_LABELS, MODE_TOP, JobSpec
 from .plan import plan_job
 from .projects import ProjectDocument, dump_project, load_document, project_files
@@ -58,6 +58,7 @@ class MainWindow(QMainWindow):
         self._syncing_scale = False
         self._project_path: str | None = None
         self._history = EditHistory()
+        self._gesture_field = None
         self._build()
         self._load_settings()
         self._fill_projects()
@@ -71,7 +72,7 @@ class MainWindow(QMainWindow):
         self._undo_timer.timeout.connect(self._commit_gesture)
         self._connect()
         self._rebuild()
-        self._history.reset(self._capture())
+        self._history.reset(self._snapshot())
         self._undo_timer.stop()
         self._refresh_undo_actions()
 
@@ -268,7 +269,9 @@ class MainWindow(QMainWindow):
         self.undo_action.setMenuRole(QAction.MenuRole.NoRole)
         self.undo_action.triggered.connect(self._undo)
         self.redo_action = QAction("Redo", self)
-        self.redo_action.setShortcut(QKeySequence.Redo)
+        # Qt's Redo key is ⌘Y here. Mac redo, and the button tip, is ⇧⌘Z.
+        redo_keys = [QKeySequence("Ctrl+Shift+Z"), QKeySequence.Redo] if sys.platform == "darwin" else [QKeySequence.Redo]
+        self.redo_action.setShortcuts(redo_keys)
         self.redo_action.setShortcutContext(Qt.ApplicationShortcut)
         self.redo_action.setMenuRole(QAction.MenuRole.NoRole)
         self.redo_action.triggered.connect(self._redo)
@@ -347,9 +350,10 @@ class MainWindow(QMainWindow):
         self._on_auto_width(self.auto_width.isChecked())
 
     def eventFilter(self, watched, event) -> bool:
-        # Focus moving to another box closes the previous scroll, which is already in the form.
+        # FocusIn also fires again on the box being scrolled. Only another box ends the burst.
         if event.type() == QEvent.Type.FocusIn and not self._loading and self._history.pending is not None:
-            self._commit_gesture()
+            if watched is not self._gesture_field:
+                self._commit_gesture()
         return super().eventFilter(watched, event)
 
     def _schedule(self, *_args) -> None:
@@ -359,7 +363,11 @@ class MainWindow(QMainWindow):
         self._timer.start(60)
 
     def _note_user_edit(self) -> None:
+        started = self._history.pending is None
         self._history.note()
+        if started:
+            # valueChanged and editingFinished run after Qt has moved focus.
+            self._gesture_field = self.sender()
         self._undo_timer.start(700)
         self._refresh_undo_actions()
 
@@ -367,104 +375,57 @@ class MainWindow(QMainWindow):
         self._undo_timer.stop()
         if self._history.baseline is None:
             return
-        self._history.commit(self._capture())
+        self._history.commit(self._snapshot())
         self._refresh_undo_actions()
 
-    def _capture(self) -> dict:
-        return {
-            "project_path": self._project_path,
-            "source": self.source.currentData(),
-            "naca": self.naca.text().strip(),
-            "dat_path": self.dat_path.text().strip(),
-            "points": self.points.value(),
-            "side": self.side.currentData(),
-            "root_chord": self.root_chord.value(),
-            "tip_chord": self.tip_chord.value(),
-            "span": self.span.value(),
-            "washout": self.washout.value(),
-            "root_thick": self.root_thick.value(),
-            "tip_thick": self.tip_thick.value(),
-            "mode": self.mode.currentData(),
-            "kerf": self.kerf.value(),
-            "front_gap": self.front_gap.value(),
-            "te_margin": self.te_margin.value(),
-            "le_margin": self.le_margin.value(),
-            "foam_height": self.foam_height.value(),
-            "foam_width": self.foam_width.value(),
-            "auto_width": self.auto_width.isChecked(),
-            "tower": self.tower.value(),
-            "root_offset": self.root_offset.value(),
-            "feed": self.feed.value(),
-            "warmup": self.warmup.value(),
-        }
+    def _snapshot(self) -> EditState:
+        spec = self._spec()
+        # _spec stores the planning zeros. The undo record keeps the spins.
+        spec.le_margin = self.le_margin.value()
+        spec.foam_width = self.foam_width.value()
+        document = ProjectDocument(
+            spec=spec,
+            auto_width=self.auto_width.isChecked(),
+            le_margin=spec.le_margin,
+        )
+        return EditState(document, self._project_path)
 
     def _undo(self) -> None:
-        focus = QApplication.focusWidget()
-        if focus in (self.naca, self.dat_path) and focus.isUndoAvailable():
-            focus.undo()
-            return
-        self._undo_timer.stop()
-        current = self._capture()
-        pair = self._history.undo_pair(current)
-        state = self._history.undo(current)
-        if state is None:
-            self._refresh_undo_actions()
-            return
-        self._restore(state)
-        if pair is not None:
-            self.statusBar().showMessage(restored_text(pair[0], pair[1]), 6000)
-        self._refresh_undo_actions()
+        self._history_step(redo=False)
 
     def _redo(self) -> None:
+        self._history_step(redo=True)
+
+    def _history_step(self, *, redo: bool) -> None:
         focus = QApplication.focusWidget()
-        if focus in (self.naca, self.dat_path) and focus.isRedoAvailable():
-            focus.redo()
-            return
-        self._undo_timer.stop()
-        current = self._capture()
-        state = self._history.redo(current)
+        if focus in (self.naca, self.dat_path):
+            if redo and focus.isRedoAvailable():
+                focus.redo()
+                return
+            if not redo and focus.isUndoAvailable():
+                focus.undo()
+                return
+        # Undo ends the burst. Redo must not: committing an open change clears the redo stack.
+        if not redo:
+            self._undo_timer.stop()
+        current = self._snapshot()
+        state = self._history.redo(current) if redo else self._history.undo(current)
         if state is None:
             self._refresh_undo_actions()
             return
-        self._restore(state)
-        self.statusBar().showMessage(restored_text(state, current), 6000)
-        self._refresh_undo_actions()
-
-    def _restore(self, state: dict) -> None:
+        self._undo_timer.stop()
         self._loading = True
-        self._project_path = state.get("project_path")
-        self._set_combo(self.source, state["source"])
-        self.naca.setText(state["naca"])
-        self.dat_path.setText(state["dat_path"])
-        self.points.setValue(state["points"])
-        self._set_combo(self.side, state["side"])
-        self.root_chord.setValue(state["root_chord"])
-        self.tip_chord.setValue(state["tip_chord"])
-        self.span.setValue(state["span"])
-        self.washout.setValue(state["washout"])
-        self.root_thick.setValue(state["root_thick"])
-        self.tip_thick.setValue(state["tip_thick"])
-        self._set_combo(self.mode, state["mode"])
-        self.kerf.setValue(state["kerf"])
-        self.front_gap.setValue(state["front_gap"])
-        self.te_margin.setValue(state["te_margin"])
-        self.le_margin.setValue(state["le_margin"])
-        self.foam_height.setValue(state["foam_height"])
-        self.foam_width.setValue(state["foam_width"])
-        self.auto_width.setChecked(state["auto_width"])
-        self.tower.setValue(state["tower"])
-        self.root_offset.setValue(state["root_offset"])
-        self.feed.setValue(state["feed"])
-        self.warmup.setValue(state["warmup"])
+        self._apply_document(state.document, set_width=True)
+        self._project_path = state.project_path
         self._title()
         self._fill_projects()
         self._loading = False
         self._rebuild()
+        self.statusBar().showMessage(restored_text(state, current), 6000)
+        self._refresh_undo_actions()
 
     def _refresh_undo_actions(self) -> None:
-        if not hasattr(self, "undo_action"):
-            return
-        current = self._capture()
+        current = self._snapshot()
         undo = self._history.undo_pair(current)
         redo = self._history.redo_pair(current)
         self.undo_action.setEnabled(undo is not None)
@@ -537,9 +498,6 @@ class MainWindow(QMainWindow):
             self._loading = True
             self.foam_width.setValue(plan.foam_width)
             self._loading = False
-            fitted = self._history.baseline
-            if fitted is not None and self._history.pending is None:
-                fitted["foam_width"] = self.foam_width.value()
         self._set_mode_help(spec.mode)
         self._redraw()
 
@@ -729,7 +687,7 @@ class MainWindow(QMainWindow):
         previous = None
         if self._history.baseline is not None:
             self._commit_gesture()
-            previous = self._capture()
+            previous = self._snapshot()
         self._loading = True
         self._project_path = str(path.resolve())
         self._apply_document(document)
@@ -738,7 +696,7 @@ class MainWindow(QMainWindow):
         self._loading = False
         self._rebuild()
         if previous is not None:
-            self._history.replace(previous, self._capture())
+            self._history.commit(self._snapshot(), before=previous)
         self._refresh_undo_actions()
         self.statusBar().showMessage(f"Opened {path.stem}", 5000)
 
@@ -764,7 +722,7 @@ class MainWindow(QMainWindow):
         else:
             self.setWindowTitle(APP_NAME)
 
-    def _apply_document(self, document: ProjectDocument) -> None:
+    def _apply_document(self, document: ProjectDocument, *, set_width: bool = False) -> None:
         spec = document.spec
         self._set_combo(self.source, spec.source)
         self.naca.setText(spec.naca)
@@ -783,7 +741,8 @@ class MainWindow(QMainWindow):
         self.te_margin.setValue(spec.te_margin)
         self.le_margin.setValue(document.le_margin)
         self.foam_height.setValue(spec.foam_height)
-        if spec.foam_width > 0:
+        # Auto-width files store 0 and must not blank the spin. An undo record stores the spin.
+        if set_width or spec.foam_width > 0:
             self.foam_width.setValue(spec.foam_width)
         self.tower.setValue(spec.tower_separation)
         self.root_offset.setValue(spec.root_offset)

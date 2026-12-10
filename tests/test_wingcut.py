@@ -447,26 +447,73 @@ def test_window_lists_flying_wing_and_opens_it(tmp_path, monkeypatch):
         window.close()
 
 
+def _form(*, auto_width: bool = True, project_path: str | None = None, **overrides):
+    from dataclasses import replace
+
+    from wingcut.history import EditState
+    from wingcut.projects import ProjectDocument
+
+    spec = replace(JobSpec(), **overrides)
+    return EditState(
+        ProjectDocument(spec=spec, auto_width=auto_width, le_margin=spec.le_margin),
+        project_path,
+    )
+
+
 def test_scroll_burst_is_one_undo_step():
     from wingcut.history import EditHistory, restored_text
 
     history = EditHistory()
-    start = {"root_chord": 200.0, "span": 600.0, "auto_width": True, "foam_width": 227.0}
+    start = _form(root_chord=200.0, span=600.0, auto_width=True, foam_width=227.0)
     history.reset(start)
-    fitted = {"root_chord": 200.0, "span": 600.0, "auto_width": True, "foam_width": 250.0}
+    start.document.spec.root_chord = 111
+    assert history.baseline.document.spec.root_chord == 200
+    start.document.spec.root_chord = 200
+    fitted = _form(root_chord=200.0, span=600.0, auto_width=True, foam_width=250.0)
     history.note()
     assert history.commit(fitted) is False
     history.note()
     history.note()
-    end = {"root_chord": 209.0, "span": 600.0, "auto_width": True, "foam_width": 260.0}
+    end = _form(root_chord=209.0, span=600.0, auto_width=True, foam_width=260.0)
     assert history.commit(end)
+    end.document.spec.root_chord = 1
+    fitted.document.spec.root_chord = 2
+    assert history.baseline.document.spec.root_chord == 209
+    assert history.past[0].document.spec.root_chord == 200
+    end.document.spec.root_chord = 209
     assert len(history.past) == 1
-    assert history.past[0]["root_chord"] == 200
     assert restored_text(start, end) == "Root chord is 200 mm again."
-    assert history.undo(end)["root_chord"] == 200
-    assert history.redo({"root_chord": 200.0, "auto_width": True, "foam_width": 227.0})["root_chord"] == 209
+    assert history.undo(end).document.spec.root_chord == 200
+    assert [item.document.spec.root_chord for item in history.future] == [209.0]
+    redone = history.redo(_form(root_chord=200.0, auto_width=True, foam_width=227.0))
+    assert redone.document.spec.root_chord == 209
+    assert history.undo(redone).document.spec.root_chord == 200
+    assert [item.document.spec.root_chord for item in history.future] == [209.0]
     history.note()
-    assert history.commit({"root_chord": 180.0, "span": 600.0, "auto_width": True, "foam_width": 200.0})
+    assert history.commit(_form(root_chord=180.0, span=600.0, auto_width=True, foam_width=200.0))
+    assert history.future == []
+
+
+def test_redo_keeps_future_while_a_gesture_is_open():
+    from wingcut.history import EditHistory
+
+    history = EditHistory()
+    original = _form(root_chord=200.0)
+    edited = _form(root_chord=209.0)
+    history.reset(original)
+    history.note()
+    assert history.commit(edited)
+    assert history.undo(edited).document.spec.root_chord == 200
+    assert [item.document.spec.root_chord for item in history.future] == [209.0]
+
+    history.note()
+    assert history.redo(_form(root_chord=205.0)) is None
+    assert [item.document.spec.root_chord for item in history.future] == [209.0]
+    assert history.pending is not None
+
+    restored = history.redo(original)
+    assert restored is not None and restored.document.spec.root_chord == 209.0
+    assert history.pending is None
     assert history.future == []
 
 
@@ -483,9 +530,19 @@ def test_undo_puts_back_the_number_before_a_scroll(tmp_path, monkeypatch):
     window = appmod.MainWindow()
     try:
         assert window.undo_btn.isEnabled() is False
+        original = window.root_chord.value()
+        window.root_chord.setValue(180)
+        window.project.setCurrentIndex(window.project.findText("FlyingWing"))
+        assert window.root_chord.value() == 262
+        window._undo()
+        assert window.root_chord.value() == 180
+        assert window.windowTitle() == "WingWire"
+        window._undo()
+        assert window.root_chord.value() == original
+        assert window.windowTitle() == "WingWire"
+
         window.view.setCurrentIndex(2)
         assert window.undo_btn.isEnabled() is False
-        original = window.root_chord.value()
         window.root_chord.setValue(original + 5)
         window.root_chord.setValue(original + 9)
         assert window.undo_action.text() == "Undo Root chord"
@@ -503,12 +560,97 @@ def test_undo_puts_back_the_number_before_a_scroll(tmp_path, monkeypatch):
         window._undo()
         assert window.span.value() == 600
 
-        window.root_chord.setValue(180)
+        fitted = window.foam_width.value()
+        chord = window.root_chord.value()
+        window.root_chord.setValue(chord + 40)
+        window._rebuild()
+        assert window.foam_width.value() != fitted
         window._commit_gesture()
-        window.project.setCurrentIndex(window.project.findText("FlyingWing"))
-        assert window.root_chord.value() == 262
         window._undo()
-        assert window.root_chord.value() == 180
-        assert window.windowTitle() == "WingWire"
+        assert window.auto_width.isChecked() is True
+        assert window.root_chord.value() == chord
+        assert window.foam_width.value() == fitted
+
+        window.auto_width.setChecked(False)
+        window._commit_gesture()
+        window.foam_width.setValue(0)
+        window._commit_gesture()
+        window.foam_width.setValue(40)
+        window._undo()
+        assert window.foam_width.value() == 0
+        assert window.auto_width.isChecked() is False
+    finally:
+        window.close()
+
+
+def test_focus_in_commits_only_when_the_field_changes(tmp_path, monkeypatch):
+    import pytest
+    pytest.importorskip("PySide6")
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtCore import QEvent
+    from PySide6.QtGui import QFocusEvent
+    from PySide6.QtWidgets import QApplication
+
+    import wingcut.app as appmod
+
+    monkeypatch.setattr(appmod, "SETTINGS_PATH", tmp_path / "wingcut_settings.json")
+    app = QApplication.instance() or QApplication([])
+    window = appmod.MainWindow()
+    window.show()
+    try:
+        chord = window.root_chord.value()
+        window.root_chord.setFocus()
+        app.processEvents()
+        window.root_chord.setValue(chord + 9)
+        assert window._gesture_field is window.root_chord
+        past = len(window._history.past)
+        window.eventFilter(window.root_chord, QFocusEvent(QEvent.Type.FocusIn))
+        assert window._history.pending is not None
+        assert len(window._history.past) == past
+        window.eventFilter(window.span, QFocusEvent(QEvent.Type.FocusIn))
+        assert window._history.pending is None
+        assert len(window._history.past) == past + 1
+        window._undo()
+        assert window.root_chord.value() == chord
+
+        window.span.setFocus()
+        app.processEvents()
+        assert app.focusWidget() is not window.root_chord
+        window.root_chord.setValue(chord + 4)
+        assert window._gesture_field is window.root_chord
+        window.eventFilter(window.span, QFocusEvent(QEvent.Type.FocusIn))
+        assert window._history.pending is None
+        window._undo()
+        assert window.root_chord.value() == chord
+    finally:
+        window.close()
+
+
+def test_redo_while_a_gesture_is_open_keeps_the_future(tmp_path, monkeypatch):
+    import pytest
+    pytest.importorskip("PySide6")
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+
+    import wingcut.app as appmod
+
+    monkeypatch.setattr(appmod, "SETTINGS_PATH", tmp_path / "wingcut_settings.json")
+    QApplication.instance() or QApplication([])
+    window = appmod.MainWindow()
+    try:
+        original = window.root_chord.value()
+        window.root_chord.setValue(original + 9)
+        window._commit_gesture()
+        window._undo()
+        assert window.redo_action.isEnabled() is True
+        window.span.setValue(500)
+        window._redo()
+        assert window.span.value() == 500
+        assert window.root_chord.value() == original
+        assert window.redo_action.isEnabled() is True
+        window.span.setValue(600)
+        window._redo()
+        assert window.root_chord.value() == original + 9
+        assert window.span.value() == 600
     finally:
         window.close()
