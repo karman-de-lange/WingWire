@@ -112,6 +112,22 @@ X and Y are the near carriage. A and Z are the far carriage. A is horizontal, th
 
 The carriages are not a copy of the foam face unless the block spans the whole tower gap. WingWire solves the two carriages so a straight wire hits both faces.
 
+## Sparrow
+
+Sparrow is a small trainer cut as five cores. The projects start with `Sparrow`. Flying Wing is still the single-panel example.
+
+Glue the two wing panels at the root for a 1000 mm wing, and the two tail panels the same way for a 440 mm tail. The fin is cut flat. Its root chord is the base. Stand that core up after the cut.
+
+| Cut | Blank (width × height × span) | Towers |
+| --- | --- | --- |
+| SparrowWingRight, SparrowWingLeft | 220 × 40 × 500 mm | 700 mm apart, root face 100 mm in |
+| SparrowTailRight, SparrowTailLeft | 150 × 30 × 220 mm | 420 mm apart, root face 100 mm in |
+| SparrowFin | 180 × 30 × 180 mm | 380 mm apart, root face 100 mm in |
+
+The wing is a Clark Y section with 2° of washout. The tail and the fin are NACA 0009, with no washout. Kerf is 2 mm and the feed is 40 mm/s.
+
+Slide the towers to the gap written in that file before cutting. A short block on a wide bow makes the far carriage move very little. Right puts the root on the X/Y tower. Left puts the root on the A/Z tower.
+
 ## Tests
 
 ```bash

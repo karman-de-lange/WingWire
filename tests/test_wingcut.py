@@ -345,6 +345,58 @@ def test_project_files_open_with_the_wing_numbers():
     assert plan_job(short.spec).error is None
 
 
+def test_sparrow_panels_plan():
+    panels = [
+        "SparrowWingRight",
+        "SparrowWingLeft",
+        "SparrowTailRight",
+        "SparrowTailLeft",
+        "SparrowFin",
+    ]
+    docs = {}
+    for name in panels:
+        doc = load_document(json.loads((ROOT / "projects" / f"{name}.json").read_text()))
+        plan = plan_job(doc.spec)
+        assert plan.error is None
+        assert plan.warnings == []
+        docs[name] = doc.spec
+
+    wing_right = docs["SparrowWingRight"]
+    wing_left = docs["SparrowWingLeft"]
+    assert wing_right.side == "right"
+    assert wing_left.side == "left"
+    assert wing_right.root_chord == wing_left.root_chord == 190
+    assert wing_right.tip_chord == wing_left.tip_chord == 140
+    assert wing_right.span == wing_left.span == 500
+    assert wing_right.washout == wing_left.washout == 2
+    assert wing_right.foam_height == 40
+    assert wing_right.foam_width == 220
+    assert wing_right.tower_separation == 700
+    assert Path(wing_right.dat_path).name == "clark_y.dat"
+    assert Path(wing_right.dat_path).is_file()
+
+    tail_right = docs["SparrowTailRight"]
+    tail_left = docs["SparrowTailLeft"]
+    assert tail_right.side == "right"
+    assert tail_left.side == "left"
+    assert tail_right.source == tail_left.source == "naca"
+    assert tail_right.naca == "0009"
+    assert tail_right.washout == 0
+    assert tail_right.span == 220
+    assert tail_right.root_chord == 120
+    assert tail_right.foam_height == 30
+
+    fin = docs["SparrowFin"]
+    assert fin.side == "right"
+    assert fin.naca == "0009"
+    assert fin.washout == 0
+    assert fin.root_chord == 150
+    assert fin.tip_chord == 90
+    assert fin.span == 180
+    assert fin.foam_width == 180
+    assert fin.tower_separation == 380
+
+
 def test_saved_project_round_trip():
     spec = JobSpec(
         source="file", dat_path="k3.dat", root_chord=262, tip_chord=165, washout=2,

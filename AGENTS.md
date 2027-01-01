@@ -23,7 +23,7 @@ This is a desktop Qt app. Check a window change offscreen with `QT_QPA_PLATFORM=
 ## Layout
 
 - `wingcut/` is the current cutter. Picture and G-code come from the same foam-face numbers.
-- `projects/` holds named wings as JSON. Saving writes the wing, not the G-code.
+- `projects/` holds named wings as JSON. Saving writes the wing, not the G-code. `SparrowWingRight`, `SparrowWingLeft`, `SparrowTailRight`, `SparrowTailLeft`, and `SparrowFin` are the sample trainer. Keep them as whole cores that plan without warnings.
 - `Airfoils/` holds the `.dat` files. A bare name such as `k3.dat` is found there. Do not put airfoil files or manuals back in the repo root.
 - `docs/` holds the screenshots and `controller_manual_and_gcode.pdf`.
 - Do not commit `__pycache__`, `settings.json`, `wingcut_settings.json`, `.grok-desktop/`, or absolute paths from this machine. `settings.json` belongs to the old window.
@@ -47,6 +47,10 @@ One scroll burst on one field is one step: 700 ms of idle, or focus moving to an
 Undo stores a project document plus the open path. Restore goes through the same apply path as opening a file. The width and front-foam spins are the values on screen, including a fitted width. Block width does not count as a change while Fit block stays on. Plot view, travel moves, and zoom are not undo steps. NACA and airfoil-path text keep the line edit's own undo while that field is focused.
 
 Redo must not commit an open gesture. A real open change leaves the redo stack alone. A no-op gesture is dropped and redo continues. On macOS, redo is Shift-Command-Z as well as Command-Y.
+
+## Later
+
+`TODO.md` is the list. The next mold change is a tapered V on the top and bottom halves so they align both ways, across the chord and along the span. Do not build that until it is asked for.
 
 ## Projects
 
