@@ -48,6 +48,10 @@ Undo stores a project document plus the open path. Restore goes through the same
 
 Redo must not commit an open gesture. A real open change leaves the redo stack alone. A no-op gesture is dropped and redo continues. On macOS, redo is Shift-Command-Z as well as Command-Y.
 
+## Later
+
+`TODO.md` is the list. The next mold change is a tapered V on the top and bottom halves so they align both ways, across the chord and along the span. Do not build that until it is asked for.
+
 ## Projects
 
 Write the current job schema. An older key set still opens quietly, and nothing in the window calls the file old. Do not store `project_path` inside the job JSON.
