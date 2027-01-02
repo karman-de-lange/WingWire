@@ -36,14 +36,15 @@ The column on the left is the whole job. The picture on the right follows it. A 
 | Side | Right puts the root chord on the X/Y tower. Left puts the root chord on the A/Z tower. The block stays where it is. |
 | Root chord, tip chord | Tip shorter than root is taper. |
 | Span | Length of the wing between the two foam faces. |
-| Washout | Tip nose-down, in degrees, rotated about the trailing edge. The trailing edges of root and tip stay in line. |
+| Washout | Tip nose-down, in degrees, rotated about the tip trailing edge. |
+| Tip shift | Millimetres the whole tip section then moves along the chord. Zero keeps the trailing edges in line. Positive moves the tip toward the leading edge, which is how a spar stays straight on a swept panel. |
 
 **Cut.**
 
 | Field | Meaning |
 | --- | --- |
 | Job | Whole core, top mold, or bottom mold. |
-| Kerf | Width of foam the hot wire melts. The wire path shifts by half of this, into the waste. |
+| Kerf | Width of foam the hot wire melts. The wire path shifts by half of this, into the waste. Measure it with a test cut. It depends on the wire, the speed, and the foam. |
 | Front gap | Clearance between the mold halves ahead of the nose, so clamping the back does not also pinch the front. |
 | Back land | Flat foam behind the trailing edge. The mold halves clamp on this land. The core cut enters here. |
 | Front foam | Foam ahead of the leading edge, used when the block is fitted to the chord. The mold cut runs out through it. |
@@ -53,13 +54,13 @@ The column on the left is the whole job. The picture on the right follows it. A 
 | Field | Meaning |
 | --- | --- |
 | Block height, block width | The blank. Width is along the chord. |
-| Fit block to the chord | Sets the width from the chord plus the back land and the front foam. |
+| Fit block to the chord | Sets the width from the chords, the tip shift, the back land, and the front foam. |
 | Tower separation | Distance between the two carriages. |
 | Root offset | Distance from the root tower to the root face of the block. |
-| Feed | Cutting speed, millimetres per minute. |
+| Feed | Cutting speed, millimetres per minute. This number is written into the program as F, with no conversion. |
 | Wire warmup | Seconds to wait after the wire turns on, before the first move. 0 skips the wait. |
 
-If the block does not fit between the towers, the caption says so and **Save G-code** stays off.
+If the block does not fit between the towers, the caption says so and **Save G-code** stays off. A panel longer than the bow has to be two cores. Give both cores the same section where they join, including the tip shift.
 
 ## Read the picture
 
@@ -98,6 +99,7 @@ The file is millimetres, absolute. The wire turns on, waits for the warmup, rapi
 (root 262.0 tip 165.0 span 600.0 washout 2.00)
 (kerf 2.00 mm, front gap 2.00 mm, back land 15.0 mm)
 (Left wing. Root chord on A Z, tip chord on X Y.)
+(feed 40.0 mm/min)
 G21
 G90
 M3
@@ -107,6 +109,10 @@ G0 X... A...
 G1 X... Y... Z... A... F40.0
 M5
 ```
+
+F is the Feed field in millimetres per minute. The same number is in the header. A controller that treats F as millimetres per second will run sixty times too fast, so set the controller to millimetres per minute before cutting.
+
+A tip shift other than zero is named in that header. The picture and the program both use it, so saving the G-code again does not put the trailing edges back in line.
 
 X and Y are the near carriage. A and Z are the far carriage. A is horizontal, the same direction as X. Z is vertical, the same direction as Y. Machine X = 0 is the trailing-edge side of the table, and X increases toward the leading edge.
 
@@ -124,7 +130,7 @@ Glue the two wing panels at the root for a 1000 mm wing, and the two tail panels
 | SparrowTailRight, SparrowTailLeft | 150 × 30 × 220 mm | 420 mm apart, root face 100 mm in |
 | SparrowFin | 180 × 30 × 180 mm | 380 mm apart, root face 100 mm in |
 
-The wing is a Clark Y section with 2° of washout. The tail and the fin are NACA 0009, with no washout. Kerf is 2 mm and the feed is 40 mm/s.
+The wing is a Clark Y section with 2° of washout. The tail and the fin are NACA 0009, with no washout. Kerf is 2 mm and the feed is 40 mm/min, written as F40.
 
 Slide the towers to the gap written in that file before cutting. A short block on a wide bow makes the far carriage move very little. Right puts the root on the X/Y tower. Left puts the root on the A/Z tower.
 

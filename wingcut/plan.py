@@ -6,7 +6,7 @@ from . import APP_NAME
 from .airfoil import load_dat, naca4, thickness_fraction
 from .cutting import build_face, place_surface
 from .gcode import build_moves, format_program
-from .geometry import bbox, offset_polyline
+from .geometry import bbox, offset_polyline, translate
 from .machine import carriages
 from .model import (
     MODE_BOTTOM,
@@ -35,6 +35,8 @@ def plan_job(spec: JobSpec) -> CutPlan:
         tip_upper, tip_lower = place_surface(
             foil, spec.tip_chord, spec.tip_thickness_pct, spec.foam_height, spec.washout
         )
+        # Washout has already turned about the tip trailing edge. Positive shift is +machine X.
+        tip_upper, tip_lower = translate(tip_upper, -spec.tip_shift, 0.0), translate(tip_lower, -spec.tip_shift, 0.0)
         root = _face(root_upper, root_lower, spec.root_chord, width, spec)
         tip = _face(tip_upper, tip_lower, spec.tip_chord, width, spec)
         if spec.mode in (MODE_TOP, MODE_BOTTOM):
@@ -60,6 +62,9 @@ def plan_job(spec: JobSpec) -> CutPlan:
         f"kerf {spec.kerf:.2f} mm, front gap {spec.front_gap:.2f} mm, back land {spec.te_margin:.1f} mm",
         _side_comment(spec),
     ]
+    if abs(spec.tip_shift) > 1e-6:
+        comments.append(f"tip shift {spec.tip_shift:.1f} mm toward the leading edge")
+    comments.append(f"feed {spec.feed:.1f} mm/min")
     if spec.mode == MODE_TOP:
         comments.append("Top mold is cut upside down, so the foam you keep is on the bench.")
     moves = build_moves(carriage_root, carriage_tip, foam_height=spec.foam_height)
@@ -160,8 +165,13 @@ def _validate(spec: JobSpec) -> None:
         raise ValueError("Use at least 8 points along the chord.")
 
 
+def _chord_reach(spec: JobSpec) -> float:
+    """Machine X of the further leading edge, before the front foam."""
+    return spec.te_margin + max(spec.root_chord, spec.tip_chord + spec.tip_shift)
+
+
 def _foam_width(spec: JobSpec) -> float:
-    needed = spec.te_margin + max(spec.root_chord, spec.tip_chord) + spec.le_margin
+    needed = _chord_reach(spec) + spec.le_margin
     if spec.foam_width <= 0:
         return needed
     return spec.foam_width
@@ -175,12 +185,15 @@ def _with_mode(spec: JobSpec, mode: str) -> JobSpec:
 
 def _warnings(spec: JobSpec, width: float, root: FaceGeom, tip: FaceGeom) -> list[str]:
     notes: list[str] = []
-    longer = max(spec.root_chord, spec.tip_chord)
-    if width + 0.1 < spec.te_margin + longer:
-        notes.append("The chord does not fit in the block. Widen it, or shorten the chord.")
+    if width + 0.1 < _chord_reach(spec):
+        notes.append("The chord does not fit in the block. Widen it, shorten a chord, or reduce the tip shift.")
     for name, face in (("Root", root), ("Tip", tip)):
         if face.le[0] > width + 0.2:
             notes.append(f"The {name.lower()} leading edge is past the front of the block.")
+        if min(x for x, _ in face.airfoil) < -0.2:
+            notes.append(
+                f"The {name.lower()} trailing edge is behind the block. Add back land, or move the tip shift forward."
+            )
         _, _, y0, y1 = bbox(face.airfoil)
         if y0 < -0.2 or y1 > spec.foam_height + 0.2:
             notes.append(f"The {name.lower()} sticks out of the foam. Use a taller block or less washout.")
@@ -199,6 +212,7 @@ def _summary(spec: JobSpec, foil, root: FaceGeom, tip: FaceGeom) -> str:
     )
     if abs(spec.washout) > 1e-6:
         text += f" Tip nose-down {spec.washout:.1f}°."
+    text += _tip_shift_sentence(spec)
     if spec.mode == MODE_CORE:
         text += " The wire runs outside the core by half the kerf and enters at the trailing edge."
     else:
@@ -210,6 +224,14 @@ def _summary(spec: JobSpec, foil, root: FaceGeom, tip: FaceGeom) -> str:
             text += " The blank is upside down, so the foam you keep is on the bench."
     text += " " + _tower_sentence(spec, root, tip)
     return text
+
+
+def _tip_shift_sentence(spec: JobSpec) -> str:
+    if spec.tip_shift > 1e-6:
+        return f" Tip section {spec.tip_shift:.1f} mm toward the leading edge."
+    if spec.tip_shift < -1e-6:
+        return f" Tip section {abs(spec.tip_shift):.1f} mm toward the trailing edge."
+    return ""
 
 
 def _side_sentence(spec: JobSpec) -> str:

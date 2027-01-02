@@ -101,6 +101,7 @@ class MainWindow(QMainWindow):
         self.side.addItem("Left", "left")
         self.span = self._mm(600, step=10)
         self.washout = self._mm(0, minimum=-20, maximum=20, step=0.5, decimals=1)
+        self.tip_shift = self._mm(0, minimum=-2000, maximum=2000, step=0.5, decimals=1)
         self.root_thick = self._mm(0, minimum=-50, maximum=100, step=1, decimals=0)
         self.tip_thick = self._mm(0, minimum=-50, maximum=100, step=1, decimals=0)
 
@@ -210,7 +211,11 @@ class MainWindow(QMainWindow):
         self.le_margin.setToolTip("Foam ahead of the leading edge. The mold cut runs out through it.")
         self.root_offset.setToolTip("Distance from the root tower to the root face of the block.")
         self.tower.setToolTip("Distance between the root carriage and the tip carriage.")
-        self.washout.setToolTip("Tip nose-down angle, rotated about the trailing edge.")
+        self.washout.setToolTip("Tip nose-down angle, rotated about the trailing edge. Tip shift is applied after this.")
+        self.tip_shift.setToolTip(
+            "Moves the whole tip section along the chord after washout. "
+            "Positive is toward the leading edge. Zero keeps the trailing edges in line."
+        )
         self.side.setToolTip("Right puts the root chord at the X/Y tower. Left puts the root chord at the A/Z tower. The block stays in the same place.")
         self.root_thick.setToolTip("0 keeps the airfoil's own thickness. 10 makes that face 10% thicker.")
         self.warmup.setToolTip("Seconds to wait after the wire turns on, before the first move. 0 skips the dwell.")
@@ -295,6 +300,7 @@ class MainWindow(QMainWindow):
         form.addRow("Tip chord", self.tip_chord)
         form.addRow("Span", self.span)
         form.addRow("Washout °", self.washout)
+        form.addRow("Tip shift mm", self.tip_shift)
         form.addRow("Root extra thickness %", self.root_thick)
         form.addRow("Tip extra thickness %", self.tip_thick)
         return box
@@ -337,7 +343,7 @@ class MainWindow(QMainWindow):
         self.naca.editingFinished.connect(self._schedule)
         self.dat_path.editingFinished.connect(self._schedule)
         for spin in (
-            self.points, self.root_chord, self.tip_chord, self.span, self.washout,
+            self.points, self.root_chord, self.tip_chord, self.span, self.washout, self.tip_shift,
             self.root_thick, self.tip_thick, self.kerf, self.front_gap, self.te_margin,
             self.le_margin, self.foam_height, self.foam_width, self.tower, self.root_offset,
             self.feed, self.warmup,
@@ -466,6 +472,7 @@ class MainWindow(QMainWindow):
             side=self.side.currentData(),
             span=self.span.value(),
             washout=self.washout.value(),
+            tip_shift=self.tip_shift.value(),
             root_thickness_pct=self.root_thick.value(),
             tip_thickness_pct=self.tip_thick.value(),
             mode=self.mode.currentData(),
@@ -733,6 +740,7 @@ class MainWindow(QMainWindow):
         self._set_combo(self.side, spec.side)
         self.span.setValue(spec.span)
         self.washout.setValue(spec.washout)
+        self.tip_shift.setValue(spec.tip_shift)
         self.root_thick.setValue(spec.root_thickness_pct)
         self.tip_thick.setValue(spec.tip_thickness_pct)
         self._set_combo(self.mode, spec.mode)

@@ -25,6 +25,7 @@ LABELS: tuple[tuple[str, str, str], ...] = (
     ("tip_chord", "Tip chord", "mm"),
     ("span", "Span", "mm"),
     ("washout", "Washout", "°"),
+    ("tip_shift", "Tip shift", "mm"),
     ("root_thickness_pct", "Root extra thickness", "%"),
     ("tip_thickness_pct", "Tip extra thickness", "%"),
     ("mode", "Job", ""),

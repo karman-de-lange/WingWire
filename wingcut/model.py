@@ -40,6 +40,7 @@ class JobSpec:
     side: str = SIDE_RIGHT
     span: float = 600.0
     washout: float = 0.0
+    tip_shift: float = 0.0  # mm toward the leading edge, after washout. 0 keeps the trailing edges in line.
     root_thickness_pct: float = 0.0
     tip_thickness_pct: float = 0.0
     mode: str = MODE_CORE

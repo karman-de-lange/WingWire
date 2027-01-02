@@ -112,6 +112,47 @@ def test_taper_aligns_trailing_edges_and_pairs_points():
     assert abs((plan.tip.le[0] - plan.tip.te[0]) - 120) < 2.0  # washout shortens the projected chord
     assert len(plan.root.wire) == len(plan.tip.wire)
     assert plan.tip.le[1] < plan.root.le[1]
+    assert "tip shift" not in plan.gcode
+    assert "feed 200.0 mm/min" in plan.gcode
+    assert "F200.0" in plan.gcode
+
+
+def test_tip_shift_moves_the_section_and_stays_in_the_program():
+    common = dict(kerf=0, washout=3, root_chord=180, tip_chord=180, tower_separation=600, root_offset=0, span=600)
+    plain = plan_job(_spec(**common))
+    swept = plan_job(_spec(**common, tip_shift=24.5, side="left"))
+    assert plain.error is None and swept.error is None
+    assert abs(swept.root.te[0] - plain.root.te[0]) < 1e-6
+    assert abs(swept.root.le[0] - plain.root.le[0]) < 1e-6
+    assert abs(swept.tip.te[0] - plain.tip.te[0] - 24.5) < 1e-6
+    assert abs(swept.tip.te[1] - plain.tip.te[1]) < 1e-6
+    assert abs(swept.tip.le[0] - plain.tip.le[0] - 24.5) < 1e-6
+    # The cut still enters on the back face. Only the section moves forward.
+    assert abs(swept.tip.wire[0][0] - plain.tip.wire[0][0]) < 1e-6
+    assert swept.foam_width == plain.foam_width + 24.5
+    assert "tip shift 24.5 mm toward the leading edge" in swept.gcode
+    assert "toward the leading edge" in swept.summary
+    near, far = project(swept.carriage_root, swept.carriage_tip, 600, 0, 600)
+    for a, b in zip(near, swept.tip.wire):
+        assert math.dist(a, b) < 1e-4
+    for a, b in zip(far, swept.root.wire):
+        assert math.dist(a, b) < 1e-4
+
+    mold = plan_job(_spec(mode="top", kerf=0, tip_shift=24.5, front_gap=2, foam_height=50))
+    assert mold.error is None
+    assert abs(mold.tip.finished[0][0]) < 1e-6
+    assert abs(mold.root.finished[0][0]) < 1e-6
+    assert abs(mold.tip.finished[-1][0] - mold.foam_width) < 1e-4
+    assert abs(mold.tip.te[0] - mold.root.te[0] - 24.5) < 1e-6
+
+    behind = plan_job(_spec(te_margin=12, tip_shift=-20, foam_width=400))
+    assert any("behind the block" in note for note in behind.warnings)
+
+    spec = _spec(tip_shift=33)
+    saved = dump_project(spec, auto_width=True, le_margin=15, view="faces", show_travel=False)
+    assert load_document(saved).spec.tip_shift == 33
+    saved.pop("tip_shift")
+    assert load_document(saved).spec.tip_shift == 0
 
 
 def test_core_kerf_sits_outside_the_airfoil_and_does_not_change_the_part():
