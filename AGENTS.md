@@ -32,7 +32,8 @@ This is a desktop Qt app. Check a window change offscreen with `QT_QPA_PLATFORM=
 
 - X and Y are the near tower. A and Z are the far tower. Machine X is 0 at the trailing edge and increases toward the leading edge.
 - Right puts the root chord on the X/Y face. Left puts the root chord on the A/Z face. The block stays put. Solve the carriages from those faces. Do not swap the solved carriages afterwards. Flying Wing is a left wing.
-- Washout is nose-down about the trailing edge, in degrees. Root and tip trailing edges stay aligned. A shorter tip chord is taper. Extra thickness of 0% keeps the airfoil's own thickness.
+- Washout is nose-down about the tip trailing edge, in degrees. Tip shift then moves the whole tip section along the chord. Zero keeps the trailing edges in line. Positive moves the tip toward the leading edge. A shorter tip chord is taper. Extra thickness of 0% keeps the airfoil's own thickness.
+- Feed is millimetres per minute. The program writes that number as F with no conversion.
 - Kerf shifts the wire centerline half a kerf into the waste. Core offset is outward of the contour. Top mold offset is the other way, applied before the upside-down flip. Bottom mold offset matches the core direction.
 - Top mold is cut upside down so the foam you keep is on the bench. Say that the block is turned back over after the cut. Bottom and core are not flipped.
 - Mold halves are separate blanks. Their finished faces meet on the back land and stay `front_gap` apart at the front.
